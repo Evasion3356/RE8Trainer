@@ -33,6 +33,8 @@ local cfg = {
     aim_point = 1,         -- index into AIM_POINTS
     aim_fov = 15.0,        -- degrees from the crosshair
     aim_smooth = 2.0,      -- 0 snaps
+    triggerbot = false,
+    trigger_always = false, -- false: only while aiming a gun
     hotkeys_enabled = true,
     keys = {
         god_mode = 0x61,       -- Numpad 1
@@ -45,6 +47,7 @@ local cfg = {
         load_pos = 0x68,       -- Numpad 8
         esp = 0x69,            -- Numpad 9
         aimbot = 0x60,         -- Numpad 0
+        triggerbot = 0x6E,     -- Numpad .
     },
 }
 
@@ -1042,7 +1045,9 @@ local active_enemies = 0
 local aim_target = nil  -- the entry of targets the aimbot is following
 local last_aim = 0
 local esp_view = nil    -- snapshot for drawing: { fov, enemies }
-local cast_ray, cast_query, cast_result
+local cast_ray, cast_query, cast_result, bullet_filter, damage_filter
+local trigger = nil     -- while the triggerbot is on an enemy: { pressed, since }
+local fire_ids = nil    -- the input ids of the fire button
 
 -- Enemies do not share one skeleton, so look for the usual names, then fall back to
 -- the points the game's own aim assist uses.
@@ -1068,10 +1073,10 @@ local function find_joints(target, container)
 end
 
 local function refresh_targets()
-    local old, list = {}, {}
+    local old, list, still_active = {}, {}, false
     for _, t in ipairs(targets) do old[t.key] = t end
     active_enemies = 0
-    local manager = (cfg.esp or cfg.aimbot) and player and sdk.get_managed_singleton("app.EnemyManager")
+    local manager = (cfg.esp or cfg.aimbot or cfg.triggerbot) and player and sdk.get_managed_singleton("app.EnemyManager")
     each(manager and manager:call("getActiveEnemy()"), function(e)
         active_enemies = active_enemies + 1
         local go = e:call("get_GameObject")
@@ -1086,8 +1091,10 @@ local function refresh_targets()
         end
         if not t.head and not t.body then find_joints(t, container) end
         list[#list + 1] = t
+        still_active = still_active or t == aim_target
     end)
     targets = list
+    if not still_active then aim_target = nil end
 end
 
 local function is_alive(t)
@@ -1113,31 +1120,47 @@ end
 -- The same filter the game's aim assist uses to check that a target can be hit. Do not use
 -- app.CollisionManager.castRay for this: its castResult is a ref parameter, and passing the
 -- object itself makes the engine write the hit over its own type information.
-local function can_see(from, to, t)
-    if not cast_ray then
-        local filter = sdk.find_type_definition("app.PlayerDefine.PlayerCastFilter"):get_method("get_EffectCheckBullet")
-        cast_result = sdk.create_instance("via.physics.CastRayResult"):add_ref()
-        cast_query = sdk.create_instance("via.physics.CastRayQuery"):add_ref()
-        cast_query:call("clearOptions")
-        cast_query:call("enableAllHits")
-        cast_query:call("enableNearSort")
-        cast_query:call("set_FilterInfo", filter:call(nil))
-        cast_ray = sdk.find_type_definition("via.physics.System")
-            :get_method("castRay(via.physics.CastRayQuery, via.physics.CastRayResult)")
-    end
+-- Calls visit(object, its root transform, index) for everything the ray hits except the
+-- player, nearest first, until it returns something other than nil.
+local function cast(from, to, filter, visit)
+    cast_query:call("set_FilterInfo", filter)
     cast_query:call("setRay(via.vec3, via.vec3)", from, to)
     cast_result:call("clear")
     cast_ray:call(nil, cast_query, cast_result)
     local own = player.go:call("get_Transform")
-    -- Nearest first. The first thing that is not the player decides.
     for i = 0, math.min(cast_result:call("get_NumContactPoints"), 16) - 1 do
         local collidable = cast_result:call("getContactCollidable", i)
         local hit = collidable and collidable:call("get_GameObject")
         local transform = hit and hit:call("get_Transform")
         local root = transform and transform:call("get_Root")
-        if hit and hit ~= player.go and root ~= own then return hit == t.go or root == t.transform end
+        if hit and hit ~= player.go and root ~= own then
+            local result = visit(hit, root, i)
+            if result ~= nil then return result end
+        end
     end
-    return true
+    return nil
+end
+
+local function prepare_cast()
+    if cast_ray then return end
+    bullet_filter = sdk.find_type_definition("app.PlayerDefine.PlayerCastFilter")
+        :get_method("get_EffectCheckBullet"):call(nil)
+    damage_filter = static_value("app.CollisionManager.Filter", "DamageCheckDefault")
+    cast_result = sdk.create_instance("via.physics.CastRayResult"):add_ref()
+    cast_query = sdk.create_instance("via.physics.CastRayQuery"):add_ref()
+    cast_query:call("clearOptions")
+    cast_query:call("enableAllHits")
+    cast_query:call("enableNearSort")
+    cast_ray = sdk.find_type_definition("via.physics.System")
+        :get_method("castRay(via.physics.CastRayQuery, via.physics.CastRayResult)")
+end
+
+local function can_see(from, to, t)
+    prepare_cast()
+    -- The first thing that is not the player decides.
+    return cast(from, to, bullet_filter, function(hit, root)
+        return hit == t.go or root == t.transform
+    end) ~= false
 end
 
 -- Rays are not free, so each enemy is checked ten times a second.
@@ -1182,7 +1205,8 @@ end
 
 -- lateUpdate adds these two fields, in degrees, to the player's own camera input and
 -- then clears them, so the game's limits and state stay correct. They are assigned, not
--- added to, because nothing clears them while the game is paused.
+-- added to, because nothing clears them while the game is paused. Negative is up: recoil
+-- goes through addVerticalRotation, which subtracts.
 local function update_aimbot()
     local now = os.clock()
     local dt = math.min(now - last_aim, 0.1)
@@ -1208,8 +1232,76 @@ local function update_aimbot()
     if not aim then return end
     local share = cfg.aim_smooth <= 0 and 1.0 or 1.0 - math.exp(-dt * 30.0 / cfg.aim_smooth)
     view_camera:set_field("AdditionalHorizontalRotation", aim.yaw * share)
-    view_camera:set_field("AdditionalVerticalRotation", aim.pitch * share)
+    view_camera:set_field("AdditionalVerticalRotation", -aim.pitch * share)
 end
+
+-- The living enemy under the crosshair, found like PlayerCamera.checkAimAtEnemy does: the
+-- bullet filter only stops at the world, enemies' hit areas need the damage filter.
+local function enemy_under_crosshair()
+    local from, forward = camera_pose()
+    if not from then return nil end
+    prepare_cast()
+    local to = Vector3f.new(from.x + forward.x * 100.0, from.y + forward.y * 100.0, from.z + forward.z * 100.0)
+    local point
+    local target = cast(from, to, damage_filter, function(hit, root, i)
+        for _, t in ipairs(targets) do
+            if (hit == t.go or root == t.transform) and is_alive(t) then
+                point = cast_result:call("getContactPoint", i):get_field("Position")
+                return t
+            end
+        end
+    end)
+    return target and can_see(from, point, target) and target or nil
+end
+
+-- Decides whether the fire button counts as pressed this frame; the isRequested hook does
+-- the pressing. Automatic guns are held. Others must see the button released between shots.
+local function update_triggerbot()
+    local old = trigger
+    trigger = nil
+    if not cfg.triggerbot or not player then return end
+    local view_camera = player.container:call("get_playerCamera")
+    local aiming = view_camera and view_camera:call("get_isGunAim")
+    if not view_camera or (not aiming and not cfg.trigger_always)
+        or try_call(player.status, "get_isEventActionActive")
+        or sdk.find_type_definition("app.PauseProxy"):get_method("get_isPause"):call(nil) then
+        return
+    end
+    -- An empty gun would only click, and could get in the way of reloading.
+    local gun = try_call(player.container:call("get_equipController"), "get_equipWeaponRight")
+    local shootable = try_call(gun, "get_isShootable")
+    if shootable == false and not try_call(gun, "get_isLoadNumInfinity") then return end
+    -- Not a gun: without aiming, the fire button would swing the knife or throw something.
+    if shootable == nil and not aiming then return end
+    if not enemy_under_crosshair() then return end
+
+    if not fire_ids then
+        fire_ids = {
+            [static_value("app.Input.PlayerInputID", "AttackRightTrigger")] = true,
+            [static_value("app.Input.PlayerInputID", "AttackRightDown")] = true,
+        }
+    end
+    local now = os.clock()
+    if not old then
+        trigger = { pressed = true, since = now }
+    elseif try_call(gun, "enableFullAuto") then
+        trigger = { pressed = true, since = now }
+    elseif now - old.since >= 0.05 then
+        trigger = { pressed = not old.pressed, since = now }
+    else
+        trigger = old
+    end
+end
+
+-- PlayerComponent.isInputAttack and isInputAttackDown check everything that forbids firing
+-- before they ask this, so the game's own rules, fire rate and ammo use still apply.
+hook("app.Input.InputUpdater", "isRequested", function(args)
+    thread.get_hook_storage().fire = trigger ~= nil and trigger.pressed
+        and fire_ids[sdk.to_int64(args[3]) & 0xFFFFFFFF] == true
+end, function(ret)
+    if thread.get_hook_storage().fire then return TRUE end
+    return ret
+end)
 
 -- Rays are only cast from UpdateBehavior, not while the frame is being rendered.
 local function update_visibility()
@@ -1300,8 +1392,8 @@ local function targeting(what, fn)
     last_error = what .. ": " .. tostring(err)
     log.error("[re8_trainer] " .. last_error)
     if failures[what] >= 10 or tostring(err):find("(...)", 1, true) then
-        targeting_stopped, targets, aim_target, esp_view = true, {}, nil, nil
-        log.error("[re8_trainer] ESP and aimbot stopped")
+        targeting_stopped, targets, aim_target, esp_view, trigger = true, {}, nil, nil, nil
+        log.error("[re8_trainer] ESP, aimbot and triggerbot stopped")
     end
 end
 
@@ -1346,6 +1438,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
     end
 
     targeting("aimbot", update_aimbot)
+    targeting("triggerbot", update_triggerbot)
     targeting("visibility", update_visibility)
 
     if #jobs > 0 then
@@ -1380,12 +1473,14 @@ local ACTIONS = {
     { "load_pos",       "Load position", function() queue(load_position) end },
     { "esp",            "ESP" },
     { "aimbot",         "Aimbot" },
+    { "triggerbot",     "Triggerbot" },
 }
 
 local held, rebinding = {}, nil
 
 local function key_name(vk)
     if vk >= 0x60 and vk <= 0x69 then return "Numpad " .. (vk - 0x60) end
+    if vk == 0x6E then return "Numpad ." end
     if vk >= 0x70 and vk <= 0x87 then return "F" .. (vk - 0x6F) end
     if (vk >= 0x30 and vk <= 0x39) or (vk >= 0x41 and vk <= 0x5A) then return string.char(vk) end
     return string.format("Key 0x%02X", vk)
@@ -1497,10 +1592,10 @@ end
 
 local function draw_targeting()
     if targeting_stopped then
-        imgui.text("ESP and aimbot stopped after an error, see Status.")
+        imgui.text("ESP, aimbot and triggerbot stopped after an error, see Status.")
         imgui.text("Save, then restart the game before using them again.")
     end
-    if cfg.esp or cfg.aimbot then
+    if cfg.esp or cfg.aimbot or cfg.triggerbot then
         imgui.text(string.format("Enemies: %d active, %d tracked", active_enemies, #targets))
     end
     checkbox("ESP", "esp", "Green: in the open. Red: behind something. Yellow: aimbot target.")
@@ -1517,6 +1612,8 @@ local function draw_targeting()
     if changed then cfg.aim_point = v save_cfg() end
     range("Area", "aim_fov", 1.0, 60.0, "%.0f degrees")
     range("Smoothing", "aim_smooth", 0.0, 10.0, "%.1f")
+    checkbox("Triggerbot", "triggerbot", "Fires when an enemy is under the crosshair while you aim a gun.")
+    checkbox("Fire when not aiming", "trigger_always", "Also fires from the hip, with a gun in hand.")
 end
 
 local function draw_inventory()

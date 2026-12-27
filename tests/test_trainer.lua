@@ -226,11 +226,11 @@ Vector3f={new=function(x,y,z) return {x=x,y=y,z=z} end} local V=Vector3f.new
 local yaw,pitch,aiming=0,0,true local cam_pos=V(0,1.6,0)
 local extra={AdditionalHorizontalRotation=0.0,AdditionalVerticalRotation=0.0}
 local pcam=obj("pcam",{get_isGunAim=function() return aiming end},extra) cont.m.get_playerCamera=pcam
-local function late() yaw=yaw+extra.AdditionalHorizontalRotation pitch=pitch+extra.AdditionalVerticalRotation
+local function late() yaw=yaw+extra.AdditionalHorizontalRotation pitch=math.max(-70,math.min(70,pitch-extra.AdditionalVerticalRotation))
  extra.AdditionalHorizontalRotation=0.0 extra.AdditionalVerticalRotation=0.0 end
 local function forward() local y,p=math.rad(yaw),math.rad(pitch) return V(-math.sin(y)*math.cos(p),math.sin(p),-math.cos(y)*math.cos(p)) end
 sdk.get_primary_camera=function() return obj("camera",{get_FOV=60.0,get_WorldMatrix=function() local f=forward() return {[2]=V(-f.x,-f.y,-f.z),[3]=cam_pos} end}) end
-local WALL=nil sdk.create_instance=function(t) assert(t:find("^via.physics.CastRay"),t) local o=obj(t,{get_NumContactPoints=function() return WALL and #WALL or 0 end,getContactCollidable=function(i) return obj("col",{get_GameObject=WALL[i+1]}) end}) o.add_ref=function() return o end return o end
+local WALL=nil sdk.create_instance=function(t) assert(t:find("^via.physics.CastRay"),t) local function hits() if FILTER=="DamageCheckDefault" then return HURT or {} end return WALL or {} end local o=obj(t,{set_FilterInfo=function(f) FILTER=f end,get_NumContactPoints=function() return #hits() end,getContactPoint=function() return obj("point",{},{Position=V(-1,1.7,-10)}) end,getContactCollidable=function(i) return obj("col",{get_GameObject=hits()[i+1]}) end}) o.add_ref=function() return o end return o end
 local find=sdk.find_type_definition sdk.find_type_definition=function(t) local d=find(t) if not t:find("Cast") and t~="via.physics.System" then return d end
  return {get_method=function(_,m) return {call=function(_,_,q,r) if m:find("^castRay") then RAYS=(RAYS or 0)+1 assert(q._n=="via.physics.CastRayQuery" and r._n=="via.physics.CastRayResult") end return "filter" end} end} end
 local function enemy(x,z,joints,name) local e={dead=false,x=x,z=z} local tr
@@ -261,6 +261,7 @@ saved.esp_distance=5.0 step() eq(count("outline_rect"),0,"range limit") saved.es
 near.z=10 step() eq(count("outline_rect"),1,"enemy behind the camera not drawn") near.z=-10
 saved.aim_smooth=0.0 set("Aimbot",true) aiming=false step() eq(yaw,0,"no aim while the gun is down") eq(count("outline_circle"),1,"area shown")
 aiming=true step() eq(off(near,1.7)<0.01,true,"snaps to the head of the closest enemy") eq(yaw>0,true,"left is positive yaw")
+for _,start in ipairs{8,-8} do yaw,pitch=0,start saved.aim_smooth=2.0 for _=1,60 do step() end eq(off(near,1.7)<0.05,true,"settles on the head from "..(start>0 and "above" or "below")) end saved.aim_smooth=0.0
 near.x=-1.5 far.x=-1.2 step() eq(off(near,1.7)<0.01,true,"stays on its target when another gets closer")
 near.dead=true step() eq(off(far,1.7)<0.01,true,"moves on after a kill") near.dead=false
 saved.aim_point=2 step() eq(off(far,1.0)<0.01,true,"body") saved.aim_point=1
@@ -270,6 +271,30 @@ yaw,pitch=0,0 step() yaw,pitch=0,0 tick() tick() tick() late() eq(off(near,1.7)<
 near.x,near.z=-1,10 far.dead=true yaw,pitch=-175,0 step() eq(off(near,1.7)<0.01,true,"takes the short way round") near.z=-10
 saved.aim_smooth=10.0 yaw,pitch=0,0 local before=off(near,1.7) step() local after=off(near,1.7) eq(after<before and after>0.5,true,"smoothing turns part of the way") for _=1,60 do step() end eq(off(near,1.7)<0.05,true,"and gets there")
 status.m.get_isEventActionActive=true yaw,pitch=0,0 step() eq(yaw,0,"no aim during events") status.m.get_isEventActionActive=nil
+do -- triggerbot
+local real=os.clock local now=real() os.clock=function() return now end
+local function asks(id) return fire("isRequested",{0,0,id,false},function() return 0 end) end
+local function frame_(dt) now=now+(dt or 0.3) tick() return asks("AttackRightTrigger")~=0 and asks("AttackRightDown")~=0 end
+local toint=sdk.to_int64 local ids={AttackRightTrigger=11,AttackRightDown=12,Reload=13}
+sdk.to_int64=function(x) return ids[x] or toint(x) end local fd=sdk.find_type_definition
+sdk.find_type_definition=function(t) local d=fd(t) if t~="app.Input.PlayerInputID" then return d end return {get_field=function(_,f) return {get_data=function() return ids[f] end} end} end
+local loaded,auto=true,false local rifle=obj("rifle",{get_isShootable=function() return loaded end,get_isLoadNumInfinity=false,enableFullAuto=function() return auto end})
+local equip=cont.m.get_equipController cont.m.get_equipController=obj("eq",{get_equipWeaponRight=rifle})
+near.dead,far.dead=false,false set("Aimbot",false) HURT={near.go} eq(frame_(),false,"no firing when off")
+set("Triggerbot",true) HURT=nil eq(frame_(),false,"no firing at nothing") HURT={wall} eq(frame_(),false,"no firing at other objects")
+HURT={near.go} eq(frame_(),true,"fires at an enemy") eq(asks("Reload"),0,"only the fire button")
+eq(frame_(0.06),false,"semi-automatic: released again") eq(frame_(0.06),true,"and pressed again")
+auto=true frame_() eq(frame_(0.06) and frame_(0.06) and frame_(0.06),true,"automatic: held") auto=false
+WALL={wall} eq(frame_(),false,"not through walls") WALL=nil
+HURT={go,mine,held} eq(frame_(),true,"own body ignored, body parts count") HURT={near.go}
+near.dead=true eq(frame_(),false,"not at the dead") near.dead=false tick()
+aiming=false eq(frame_(),false,"not while the gun is down")
+set("Fire when not aiming",true) eq(frame_(),true,"from the hip when allowed") rifle.m.get_isShootable=nil eq(frame_(),false,"never swings the knife") rifle.m.get_isShootable=function() return loaded end
+loaded=false eq(frame_(),false,"not from the hip with an empty gun") loaded=true set("Fire when not aiming",false) aiming=true
+loaded=false eq(frame_(),false,"not with an empty gun") rifle.m.get_isLoadNumInfinity=true eq(frame_(),true,"unless it never runs out") loaded=true
+PAUSE=true eq(frame_(),false,"not while paused") PAUSE=false eq(frame_(),true,"fires again")
+KEYS={[0x6E]=true} frame() KEYS={} frame() eq(saved.triggerbot,false,"triggerbot hotkey") eq(frame_(),false,"stops when turned off") eq(ERR,nil,"no triggerbot errors")
+local ahead=now-real() os.clock=function() return real()+ahead end sdk.to_int64=toint sdk.find_type_definition=fd cont.m.get_equipController=equip HURT=nil set("Aimbot",true) far.dead=true tick() end
 local blob=enemy(0.5,-8,false) S["app.EnemyManager"].m["getActiveEnemy()"]=list{blob.conf} saved.aim_smooth=0.0 yaw,pitch=0,0 tick() late() step() eq(off(blob,1.0)<0.01,true,"enemy without joints")
 KEYS={[0x69]=true} frame() KEYS={} frame() eq(saved.esp,false,"ESP hotkey") KEYS={[0x60]=true} frame() KEYS={} frame() eq(saved.aimbot,false,"aimbot hotkey")
 step() eq(#shapes,0,"all off again") eq(ERR,nil,"no targeting errors")

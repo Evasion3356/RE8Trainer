@@ -16,12 +16,12 @@ Settings are saved in `reframework/data/re8_trainer.json`.
 |---|---|
 | Player | God mode, ignore hits, heal, save/load position, move speed, game speed |
 | Combat | No reload, unlimited items and reserve ammo, no recoil, no spread, one-hit kills, damage multiplier, freeze enemies |
-| ESP and aimbot | Boxes, names, distance, health and lines for enemies, colored by whether they are in the open. Aimbot with aim point, area, smoothing and a line-of-sight check |
+| ESP and aimbot | Boxes, names, distance, health and lines for enemies, colored by whether they are in the open. Aimbot with aim point, area, smoothing and a line-of-sight check. Triggerbot that fires when an enemy is under the crosshair |
 | Inventory | Add Lei, CP, items and weapons, change weapon upgrades, add or remove attachments, edit stacks, craft without materials, add all crafting recipes, unlock the Duke's permanent boosts and extra inventory space, discard items, open the save menu and the Duke's shop anywhere |
 | Hotkeys | Rebind or disable the hotkeys |
 | Status | Which hooks attached, and the last error |
 
-Default hotkeys, on the numpad: **1** god mode, **2** no reload, **3** unlimited items, **4** one-hit kills, **5** freeze enemies, **6** heal, **7** save position, **8** load position, **9** ESP, **0** aimbot.
+Default hotkeys, on the numpad: **1** god mode, **2** no reload, **3** unlimited items, **4** one-hit kills, **5** freeze enemies, **6** heal, **7** save position, **8** load position, **9** ESP, **0** aimbot, **.** triggerbot.
 
 ## Good to know
 
@@ -31,6 +31,7 @@ Default hotkeys, on the numpad: **1** god mode, **2** no reload, **3** unlimited
 - Loading a position from another area can drop you out of the world.
 - God mode does not stop scripted deaths, and unlimited items does not cover key items.
 - The aimbot works while you aim a gun, unless you turn on "Also when not aiming".
+- The triggerbot fires while you aim a gun, unless you turn on "Fire when not aiming". It uses real ammo. It also shoots animals, and explosives at close range.
 - One-hit kills and the damage multiplier apply to all damage enemies take, not only yours.
 - Fully upgrading a gun can unlock its infinite ammo in the CP shop, as it does in normal play.
 

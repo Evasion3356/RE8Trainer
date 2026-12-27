@@ -20,6 +20,19 @@ local cfg = {
     damage_mult = 1.0,
     move_speed = 1.0,
     game_speed = 1.0,
+    esp = false,
+    esp_box = true,
+    esp_name = true,
+    esp_health = true,
+    esp_line = false,
+    esp_distance = 60.0,   -- metres
+    aimbot = false,
+    aim_always = false,    -- false: only while aiming a gun
+    aim_visible = true,
+    aim_circle = true,
+    aim_point = 1,         -- index into AIM_POINTS
+    aim_fov = 15.0,        -- degrees from the crosshair
+    aim_smooth = 2.0,      -- 0 snaps
     hotkeys_enabled = true,
     keys = {
         god_mode = 0x61,       -- Numpad 1
@@ -30,6 +43,8 @@ local cfg = {
         heal = 0x66,           -- Numpad 6
         save_pos = 0x67,       -- Numpad 7
         load_pos = 0x68,       -- Numpad 8
+        esp = 0x69,            -- Numpad 9
+        aimbot = 0x60,         -- Numpad 0
     },
 }
 
@@ -387,7 +402,8 @@ local function refresh_enemies()
     local set, objects = {}, {}
     local manager = sdk.get_managed_singleton("app.EnemyManager")
     each(manager and manager:get_field("EnemyList"), function(e)
-        local damage = try_call(try_call(e, "getReferenceContainer"), "get_damageController")
+        -- Not getReferenceContainer: that one creates a new, empty container.
+        local damage = try_call(try_call(e, "get_references"), "get_damageController")
         if damage then set[damage:get_address()] = true end
         if freeze_enemies then
             local go = try_call(e, "get_GameObject")
@@ -974,6 +990,325 @@ local function refresh_view()
     view = v
 end
 
+---------------------------------------------------------------- ESP and aimbot
+local AIM_POINTS = { "Head", "Body", "Closest to crosshair" }
+local HEAD_JOINTS = { "head", "head_0", "neck_1", "neck_0", "neck" }
+local BODY_JOINTS = { "spine_2", "spine_1", "chest", "spine_0", "spine", "hips", "hip", "cog" }
+
+-- By the em#### code that starts the object's name. Only the ones confirmed by what the
+-- enemy's class does in the game's code; the rest show their code.
+local ENEMY_NAMES = {
+    ["1000"] = "Lady Dimitrescu",
+    ["1030"] = "Soldat", -- Eins and Zwei share this one
+    ["1031"] = "Soldat Panzer",
+    ["1032"] = "Soldat Jet",
+    ["1040"] = "Sturm",
+    ["1060"] = "Urias",
+    ["1061"] = "Urias",
+    ["1062"] = "Urias",
+    ["1230"] = "Lady Dimitrescu",
+    ["1240"] = "Lycan",
+    ["1250"] = "Moroaica",
+    ["1251"] = "Hauler",
+    ["1260"] = "Bela",
+    ["1261"] = "Cassandra",
+    ["1262"] = "Daniela",
+    ["1270"] = "Samca",
+    ["1280"] = "Varcolac",
+    ["1301"] = "Moreau",
+    ["1302"] = "Moreau",
+    ["1310"] = "Heisenberg",
+    ["1320"] = "Mother Miranda",
+    ["1370"] = "Angie",
+    ["1372"] = "Doll",
+    ["1373"] = "Doll",
+    ["1374"] = "Doll",
+    ["1375"] = "Doll",
+    ["1380"] = "The Baby",
+    ["3000"] = "Crow",
+    ["3020"] = "Pig",
+    ["3070"] = "Chicken",
+    ["3080"] = "Goat",
+    ["3090"] = "Fish",
+    ["3100"] = "Fish",
+}
+
+local function enemy_name(object_name)
+    return ENEMY_NAMES[object_name:match("^[eE]m(%d%d%d%d)")] or object_name
+end
+
+local targets = {}      -- living enemies: { key, go, transform, damage, name, head, body }
+local active_enemies = 0
+local aim_target = nil  -- the entry of targets the aimbot is following
+local last_aim = 0
+local esp_view = nil    -- snapshot for drawing: { fov, enemies }
+local cast_ray, cast_query, cast_result
+
+-- Enemies do not share one skeleton, so look for the usual names, then fall back to
+-- the points the game's own aim assist uses.
+local function find_joints(target, container)
+    local by_name = {}
+    local joints = target.transform:call("get_Joints")
+    if not joints then return end
+    for _, joint in ipairs(joints:get_elements()) do
+        local name = joint:call("get_Name")
+        if name then by_name[name:lower()] = joint end
+    end
+    local function first(names)
+        for _, name in ipairs(names) do
+            if by_name[name] then return by_name[name] end
+        end
+    end
+    local assist = nil
+    each(try_call(try_call(container, "get_aimAssist"), "get_units"), function(unit)
+        assist = assist or unit:get_field("joint")
+    end)
+    target.head = first(HEAD_JOINTS) or assist
+    target.body = first(BODY_JOINTS) or assist
+end
+
+local function refresh_targets()
+    local old, list = {}, {}
+    for _, t in ipairs(targets) do old[t.key] = t end
+    active_enemies = 0
+    local manager = (cfg.esp or cfg.aimbot) and player and sdk.get_managed_singleton("app.EnemyManager")
+    each(manager and manager:call("getActiveEnemy()"), function(e)
+        active_enemies = active_enemies + 1
+        local go = e:call("get_GameObject")
+        local container = try_call(e, "get_references")
+        local damage = try_call(container, "get_damageController")
+        if not go or not damage or damage:call("get_isDead") then return end
+        local key = e:get_address()
+        local t = old[key]
+        if not t or t.go ~= go then
+            t = { key = key, go = go, transform = go:call("get_Transform"), damage = damage,
+                name = enemy_name(go:call("get_Name")) }
+        end
+        if not t.head and not t.body then find_joints(t, container) end
+        list[#list + 1] = t
+    end)
+    targets = list
+end
+
+local function is_alive(t)
+    return t.go:call("get_Valid") and not t.damage:call("get_isDead")
+end
+
+local function target_points(t)
+    local root = t.transform:call("get_Position")
+    local head = t.head and t.head:call("get_Position")
+    local body = t.body and t.body:call("get_Position")
+    local fallback = Vector3f.new(root.x, root.y + 1.0, root.z)
+    return head or body or fallback, body or head or fallback, root
+end
+
+-- Position and axes of the camera. Cameras look along their negative Z axis.
+local function camera_pose()
+    local camera = sdk.get_primary_camera()
+    if not camera then return nil end
+    local m = camera:call("get_WorldMatrix")
+    return Vector3f.new(m[3].x, m[3].y, m[3].z), Vector3f.new(-m[2].x, -m[2].y, -m[2].z), camera
+end
+
+-- The same filter the game's aim assist uses to check that a target can be hit. Do not use
+-- app.CollisionManager.castRay for this: its castResult is a ref parameter, and passing the
+-- object itself makes the engine write the hit over its own type information.
+local function can_see(from, to, t)
+    if not cast_ray then
+        local filter = sdk.find_type_definition("app.PlayerDefine.PlayerCastFilter"):get_method("get_EffectCheckBullet")
+        cast_result = sdk.create_instance("via.physics.CastRayResult"):add_ref()
+        cast_query = sdk.create_instance("via.physics.CastRayQuery"):add_ref()
+        cast_query:call("clearOptions")
+        cast_query:call("enableAllHits")
+        cast_query:call("enableNearSort")
+        cast_query:call("set_FilterInfo", filter:call(nil))
+        cast_ray = sdk.find_type_definition("via.physics.System")
+            :get_method("castRay(via.physics.CastRayQuery, via.physics.CastRayResult)")
+    end
+    cast_query:call("setRay(via.vec3, via.vec3)", from, to)
+    cast_result:call("clear")
+    cast_ray:call(nil, cast_query, cast_result)
+    local own = player.go:call("get_Transform")
+    -- Nearest first. The first thing that is not the player decides.
+    for i = 0, math.min(cast_result:call("get_NumContactPoints"), 16) - 1 do
+        local collidable = cast_result:call("getContactCollidable", i)
+        local hit = collidable and collidable:call("get_GameObject")
+        local transform = hit and hit:call("get_Transform")
+        local root = transform and transform:call("get_Root")
+        if hit and hit ~= player.go and root ~= own then return hit == t.go or root == t.transform end
+    end
+    return true
+end
+
+-- Rays are not free, so each enemy is checked ten times a second.
+local function update_visible(t, from, to)
+    local now = os.clock()
+    if t.visible == nil or now >= t.next_check then
+        t.visible = can_see(from, to, t)
+        t.next_check = now + 0.1
+    end
+    return t.visible
+end
+
+local function wrap_degrees(a) return (a + 180.0) % 360.0 - 180.0 end
+
+-- Turn needed to look from the camera at a point, in degrees: yaw (left is positive),
+-- pitch (up is positive) and the angle between the point and the crosshair.
+local function angles_to(from, forward, to)
+    local x, y, z = to.x - from.x, to.y - from.y, to.z - from.z
+    local length = math.sqrt(x * x + y * y + z * z)
+    if length < 0.01 then return nil end
+    x, y, z = x / length, y / length, z / length
+    local function clamp(v) return math.max(-1.0, math.min(1.0, v)) end
+    local yaw = math.deg(math.atan(-x, -z) - math.atan(-forward.x, -forward.z))
+    local pitch = math.deg(math.asin(clamp(y)) - math.asin(clamp(forward.y)))
+    local off = math.deg(math.acos(clamp(x * forward.x + y * forward.y + z * forward.z)))
+    return wrap_degrees(yaw), pitch, off
+end
+
+local function aim_at(t, from, forward, max_angle)
+    if not is_alive(t) then return nil end
+    local head, body = target_points(t)
+    local point = cfg.aim_point == 2 and body or head
+    local yaw, pitch, off = angles_to(from, forward, point)
+    if cfg.aim_point == 3 then
+        local yaw2, pitch2, off2 = angles_to(from, forward, body)
+        if off2 and (not off or off2 < off) then point, yaw, pitch, off = body, yaw2, pitch2, off2 end
+    end
+    if not off or off > max_angle then return nil end
+    if cfg.aim_visible and not update_visible(t, from, point) then return nil end
+    return { yaw = yaw, pitch = pitch, off = off }
+end
+
+-- lateUpdate adds these two fields, in degrees, to the player's own camera input and
+-- then clears them, so the game's limits and state stay correct. They are assigned, not
+-- added to, because nothing clears them while the game is paused.
+local function update_aimbot()
+    local now = os.clock()
+    local dt = math.min(now - last_aim, 0.1)
+    last_aim = now
+    local view_camera = cfg.aimbot and player and player.container:call("get_playerCamera")
+    if not view_camera or (not cfg.aim_always and not view_camera:call("get_isGunAim"))
+        or try_call(player.status, "get_isEventActionActive") then
+        aim_target = nil
+        return
+    end
+    local from, forward = camera_pose()
+    if not from then return end
+
+    -- Stay on the current enemy until it dies, hides or leaves the area.
+    local aim = aim_target and aim_at(aim_target, from, forward, cfg.aim_fov * 1.25)
+    if not aim then
+        aim_target = nil
+        for _, t in ipairs(targets) do
+            local found = aim_at(t, from, forward, cfg.aim_fov)
+            if found and (not aim or found.off < aim.off) then aim, aim_target = found, t end
+        end
+    end
+    if not aim then return end
+    local share = cfg.aim_smooth <= 0 and 1.0 or 1.0 - math.exp(-dt * 30.0 / cfg.aim_smooth)
+    view_camera:set_field("AdditionalHorizontalRotation", aim.yaw * share)
+    view_camera:set_field("AdditionalVerticalRotation", aim.pitch * share)
+end
+
+-- Rays are only cast from UpdateBehavior, not while the frame is being rendered.
+local function update_visibility()
+    if not cfg.esp or not player then return end
+    local from = camera_pose()
+    if not from then return end
+    for _, t in ipairs(targets) do
+        if is_alive(t) then
+            local head, body, root = target_points(t)
+            local x, y, z = root.x - from.x, root.y - from.y, root.z - from.z
+            if x * x + y * y + z * z <= cfg.esp_distance * cfg.esp_distance then
+                update_visible(t, from, cfg.aim_point == 2 and body or head)
+            end
+        end
+    end
+end
+
+local function update_esp()
+    if not player or not (cfg.esp or (cfg.aimbot and cfg.aim_circle)) then esp_view = nil return end
+    local from, _, camera = camera_pose()
+    if not from then esp_view = nil return end
+    local v = { fov = camera:call("get_FOV"), enemies = {} }
+    for _, t in ipairs(cfg.esp and targets or {}) do
+        if is_alive(t) then
+            local head, _, root = target_points(t)
+            local x, y, z = root.x - from.x, root.y - from.y, root.z - from.z
+            local distance = math.sqrt(x * x + y * y + z * z)
+            if distance <= cfg.esp_distance then
+                v.enemies[#v.enemies + 1] = {
+                    -- At least 0.6 m tall, for anything lying down or on all fours.
+                    top = Vector3f.new(root.x, math.max(head.y + 0.2, root.y + 0.6), root.z),
+                    bottom = root,
+                    name = t.name,
+                    distance = distance,
+                    health = t.damage:call("get_health"),
+                    max_health = t.damage:call("get_maxHealth"),
+                    visible = t.visible,
+                    aimed = t == aim_target,
+                }
+            end
+        end
+    end
+    esp_view = v
+end
+
+local WHITE, BLACK = 0xFFFFFFFF, 0xC0000000 -- colours are 0xAABBGGRR
+local VISIBLE, HIDDEN, AIMED = 0xFF40FF40, 0xFF4060FF, 0xFF00FFFF
+
+local function draw_enemy(e, screen)
+    local top, bottom = draw.world_to_screen(e.top), draw.world_to_screen(e.bottom)
+    if not top or not bottom then return end -- behind the camera
+    local height = math.max(bottom.y - top.y, 4.0)
+    local width = height * 0.5
+    local left = (top.x + bottom.x - width) * 0.5
+    local color = e.aimed and AIMED or e.visible and VISIBLE or HIDDEN
+    if cfg.esp_box then draw.outline_rect(left, top.y, width, height, color) end
+    if cfg.esp_line then draw.line(screen.x * 0.5, screen.y, bottom.x, bottom.y, color) end
+    if cfg.esp_health and e.max_health > 0 then
+        local share = math.max(0.0, math.min(1.0, e.health / e.max_health))
+        draw.filled_rect(left - 7, top.y, 4, height, BLACK)
+        draw.filled_rect(left - 7, top.y + height * (1.0 - share), 4, height * share, VISIBLE)
+    end
+    local label = {}
+    if cfg.esp_name then label[1] = string.format("%s  %.0f m", e.name, e.distance) end
+    if cfg.esp_health then label[#label + 1] = string.format("%.0f / %.0f", e.health, e.max_health) end
+    if #label > 0 then draw.text(table.concat(label, "  "), left, bottom.y + 2, WHITE) end
+end
+
+local function draw_esp()
+    local v = esp_view
+    if not v then return end
+    local screen = imgui.get_display_size()
+    for _, e in ipairs(v.enemies) do draw_enemy(e, screen) end
+    if cfg.aimbot and cfg.aim_circle and v.fov and v.fov > 0 then
+        local radius = math.tan(math.rad(cfg.aim_fov)) / math.tan(math.rad(v.fov * 0.5)) * screen.y * 0.5
+        draw.outline_circle(screen.x * 0.5, screen.y * 0.5, radius, 0x80FFFFFF, 64)
+    end
+end
+
+-- An error that is not a Lua error was raised inside the engine, which may be left in a bad
+-- state. Repeating it every frame can crash the game, so stop at the first one.
+local targeting_stopped, failures = false, {}
+local function targeting(what, fn)
+    if targeting_stopped then return end
+    local ok, err = pcall(fn)
+    if ok then failures[what] = 0 return end
+    failures[what] = (failures[what] or 0) + 1
+    last_error = what .. ": " .. tostring(err)
+    log.error("[re8_trainer] " .. last_error)
+    if failures[what] >= 10 or tostring(err):find("(...)", 1, true) then
+        targeting_stopped, targets, aim_target, esp_view = true, {}, nil, nil
+        log.error("[re8_trainer] ESP and aimbot stopped")
+    end
+end
+
+-- Taken after the animations, so the boxes sit on this frame's pose.
+re.on_application_entry("BeginRendering", function() targeting("esp", update_esp) end)
+re.on_frame(function() targeting("esp drawing", draw_esp) end)
+
 local function current_scene()
     return sdk.find_type_definition("via.SceneManager"):get_method("get_CurrentScene"):call(nil)
 end
@@ -1006,8 +1341,12 @@ re.on_pre_application_entry("UpdateBehavior", function()
     if now >= next_slow_tick then
         next_slow_tick = now + 0.25
         guarded("enemies", refresh_enemies)
+        targeting("targets", refresh_targets)
         if reframework:is_drawing_ui() then guarded("view", refresh_view) end
     end
+
+    targeting("aimbot", update_aimbot)
+    targeting("visibility", update_visibility)
 
     if #jobs > 0 then
         local pending = jobs
@@ -1039,6 +1378,8 @@ local ACTIONS = {
     { "heal",           "Heal",          function() queue(heal) end },
     { "save_pos",       "Save position", function() queue(save_position) end },
     { "load_pos",       "Load position", function() queue(load_position) end },
+    { "esp",            "ESP" },
+    { "aimbot",         "Aimbot" },
 }
 
 local held, rebinding = {}, nil
@@ -1147,6 +1488,35 @@ local function draw_combat()
     slider("Damage dealt", "damage_mult", 0.1, 20.0)
     local changed, v = imgui.checkbox("Freeze enemies", freeze_enemies)
     if changed then freeze_enemies = v end
+end
+
+local function range(label, key, lo, hi, format)
+    local changed, v = imgui.slider_float(label, cfg[key], lo, hi, format)
+    if changed then cfg[key] = v save_cfg() end
+end
+
+local function draw_targeting()
+    if targeting_stopped then
+        imgui.text("ESP and aimbot stopped after an error, see Status.")
+        imgui.text("Save, then restart the game before using them again.")
+    end
+    if cfg.esp or cfg.aimbot then
+        imgui.text(string.format("Enemies: %d active, %d tracked", active_enemies, #targets))
+    end
+    checkbox("ESP", "esp", "Green: in the open. Red: behind something. Yellow: aimbot target.")
+    checkbox("Boxes", "esp_box")
+    checkbox("Names and distance", "esp_name")
+    checkbox("Health", "esp_health")
+    checkbox("Lines", "esp_line")
+    range("ESP range", "esp_distance", 5.0, 200.0, "%.0f m")
+    checkbox("Aimbot", "aimbot", "Turns the view to an enemy near the crosshair while you aim a gun.")
+    checkbox("Also when not aiming", "aim_always")
+    checkbox("Only enemies in the open", "aim_visible")
+    checkbox("Show the aimbot area", "aim_circle")
+    local changed, v = imgui.combo("Aim at", cfg.aim_point, AIM_POINTS)
+    if changed then cfg.aim_point = v save_cfg() end
+    range("Area", "aim_fov", 1.0, 60.0, "%.0f degrees")
+    range("Smoothing", "aim_smooth", 0.0, 10.0, "%.1f")
 end
 
 local function draw_inventory()
@@ -1272,7 +1642,8 @@ local function draw_status()
 end
 
 local SECTIONS = {
-    { "Player", draw_player }, { "Combat", draw_combat }, { "Inventory", draw_inventory },
+    { "Player", draw_player }, { "Combat", draw_combat },
+    { "ESP and aimbot", draw_targeting }, { "Inventory", draw_inventory },
     { "Hotkeys", draw_hotkeys }, { "Status", draw_status },
 }
 

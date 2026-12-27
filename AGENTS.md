@@ -35,6 +35,8 @@ After a game update, dump again and run the tests with `--sdk`. Method names tha
 - Use `thread.get_hook_storage()` to pass data from a pre hook to its post hook.
 - Do not skip `Inventory.reduceItem`: callers use its `Result` object. The script sets the amount to 0 instead.
 - Keep effects on the player where possible: compare against `player.damage_addr`, check `get_isPlayerEquip`, or hook a player-only class.
+- **Never call a method with a `ref` parameter from Lua** (shown in the dump, checked by `run_tests.py --sdk`). Passing the object makes the engine write over its type information, and the game crashes later, in the garbage collector.
+- "caught (...) exception" comes from inside the engine. Do not catch it and carry on every frame: `targeting()` stops at the first one.
 - Undo engine state (time scales, move speed) in `on_script_reset`.
 
 ## Verified in the game's code
@@ -52,6 +54,9 @@ After a game update, dump again and run the tests with `--sdk`. Method names tha
 - **Opening menus:** the shop follows `OpenShopMenuAction`, the save menu `InteractManualSave`. Both pause with `PauseType.InGamePartialNoMenu` and must release it when done. `ItemBox` has no menu; it only holds inventory during character swaps.
 - **Crosshair:** animated by state through `GUIReticleOrder` (`setFiring`, `setHolding`, `setRoughHolding`), independent of the gun's spread values.
 - **Attachments** (`GUIShopBuy.onEquipDecideDialog`): the part's inventory item is hidden, a `CustomPartsWork` is added to the gun's `CustomPartsWorks`, then `makeCustomParameter` and `onAttachment` run. The gun looks the part up in the inventory, so the hidden item must stay.
+- **Turning the view:** `PlayerCamera` and `PlayerCameraTPS` have `AdditionalHorizontalRotation` / `AdditionalVerticalRotation`. `lateUpdate` copies them to the controller's parameters, applies them in degrees without sensitivity (yaw about up, pitch about the camera's X axis), then sets them to 0. `addVerticalRotation` subtracts its argument, so the field itself is positive upwards. The aimbot assigns the fields: adding would build up while the game is paused.
+- **Enemies:** `EnemyManager.getActiveEnemy()` returns a list of `EnemyConfigure`. Get an enemy's parts from `get_references()`: `getReferenceContainer()` creates a new, empty container on every call. The game's aim assist checks line of sight with `PlayerDefine.PlayerCastFilter.EffectCheckBullet` and compares the hit object with the enemy; `can_see` does the same.
+- **Enemy names:** `ENEMY_NAMES` comes from https://residentevilmodding.boards.net/thread/14758/re8-enemy-swapping-tutorial, kept only where the actions of the `app.Em####` class agree. That list calls em1250 a castle basement Lycan; it is the Moroaica. Left out as unconfirmed: em1001, em1110, em1120, em1150, em1281, em1290, em1300, em1303, em1330, em1360, em1371 and everything from em1390 up.
 - **Player classes:** Ethan uses `PlayerGun`; other characters have `Pl1001`, `Pl2001`, `Pl3000`, `Pl4000` and `Pl6000` variants. All updaters derive from `PlayerUpdaterBase`.
 
 ## Not verified yet
@@ -60,7 +65,7 @@ Hooks are confirmed to attach in the real game, but the features have only been 
 
 `SPAWNABLE` holds the story copies. "Add item" adds one full stack at a time, up to `BasicSpec.get_maxStackSize`.
 
-The shop, save menu and discard buttons are unconfirmed in play. Attaching and removing weapon parts is unconfirmed in play. The game never removes parts; `detach_part` relies on `applyCustomMesh` and `makeCustomParameter` rebuilding everything from `CustomPartsWorks`.
+The shop, save menu and discard buttons are unconfirmed in play. ESP has shown a Lycan (em1240) in play, but with the old raycast that crashed the game; the replacement raycast and the aimbot are unconfirmed. Other enemies' joint names in `HEAD_JOINTS` / `BODY_JOINTS`, the line-of-sight colours and third person are unconfirmed. Attaching and removing weapon parts is unconfirmed in play. The game never removes parts; `detach_part` relies on `applyCustomMesh` and `makeCustomParameter` rebuilding everything from `CustomPartsWorks`.
 
 ## Releasing
 

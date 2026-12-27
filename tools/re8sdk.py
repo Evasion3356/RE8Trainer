@@ -96,7 +96,8 @@ class Exe:
 
     def _param(self, i):
         name, type_ = unpack("<II", self.m, self.at["params"] + i * 12 + 4)
-        return self.type_name(type_ & TYPE_MASK), self.string(name & 0x3FFFFFFF)
+        # The top two bits mark ref and out parameters: the method wants the address of a variable.
+        return ("ref " if name >> 30 else "") + self.type_name(type_ & TYPE_MASK), self.string(name & 0x3FFFFFFF)
 
     def describe_method(self, i):
         flags, name, sig = self._method(i)

@@ -27,7 +27,7 @@ upd=obj("upd",{get_playerContainer=cont},{isa="app.PlayerUpdaterBase"})
 tr=obj("tr",{get_Position="POS",set_Position=function(p) POS=p end}); cc=obj("cc",{warp=function() WARP=true end})
 go=obj("go",{get_Components={get_elements=function() return {obj("x"),upd} end},get_Transform=tr,["getComponent(System.Type)"]=cc})
 ego=obj("ego",{set_TimeScale=function(n) ETS=n end})
-en=obj("en",{getReferenceContainer=obj("rc",{get_damageController=ed}),get_GameObject=ego})
+en=obj("en",{getReferenceContainer=obj("new empty rc"),get_references=obj("rc",{get_damageController=ed}),get_GameObject=ego})
 S={["app.PropsManager"]=obj("pm",{get_Player=function() return PL and go end}),["app.EnemyManager"]=obj("em",{},{EnemyList=list{en}}),
  ["app.CPManager"]=obj("cp",{get_cpPoint=9,addCP=function(n) CP=n end}),["app.InventoryManager"]=obj("im",{createAndAddItem=function(a,b) ADD={a,b} return {} end})}
 READY=false HAVE=false
@@ -54,7 +54,7 @@ json={load_file=function() return CFG end,dump_file=function(_,c) saved=c end}
 log={error=function(m) ERR=m end}
 reframework={get_game_name=function() return "re8" end,is_drawing_ui=function() return DRAW end,is_key_down=function(_,k) return KEYS[k]==true end,
  get_first_key_down=function() for k in pairs(KEYS) do return k end end}
-re=setmetatable({},{__index=function(_,n) return function(a,b) cbs[n]=b or a end end})
+re=setmetatable({},{__index=function(_,n) return function(a,b) local f,old=b or a,cbs[n] cbs[n]=old and function() old() f() end or f end end})
 imgui=setmetatable({tree_node=function() return true end,button=function(l) return CLICK[l] end,checkbox=function(l,v) assert(type(v)=="boolean",l) if CHECK[l]~=nil then return true,CHECK[l] end return false,v end,
  slider_float=function(l,v) return false,v end,slider_int=function(l,v) return false,v end,combo=function(l,v,t) if l=="Weapon" then LABELS=t if PICK then return true,PICK end end return false,v end,drag_int=function(l,v) return false,v end,text=function(s) assert(type(s)=="string") end},{__index=function() return function() end end})
 dofile(SCRIPT)
@@ -221,4 +221,59 @@ imgui.button=function(l) if l:find("^Discard##item") then seen=seen+1 end return
 local function shown(i,h) gwork.m.get_itemID,gwork.m.get_isHidden=i,h tick() ui() tick() seen=0 ui() return seen end
 local visible=shown(id,false) eq(shown(1166469749,true),visible,"hidden materials listed in stacks") eq(shown(987654,true),visible-1,"other hidden items not listed")
 gwork.m.get_itemID,gwork.m.get_isHidden,imgui.button=id,hidden,button tick() ui() end
+do -- ESP and aimbot, with a camera that turns the way the game's lateUpdate does
+Vector3f={new=function(x,y,z) return {x=x,y=y,z=z} end} local V=Vector3f.new
+local yaw,pitch,aiming=0,0,true local cam_pos=V(0,1.6,0)
+local extra={AdditionalHorizontalRotation=0.0,AdditionalVerticalRotation=0.0}
+local pcam=obj("pcam",{get_isGunAim=function() return aiming end},extra) cont.m.get_playerCamera=pcam
+local function late() yaw=yaw+extra.AdditionalHorizontalRotation pitch=pitch+extra.AdditionalVerticalRotation
+ extra.AdditionalHorizontalRotation=0.0 extra.AdditionalVerticalRotation=0.0 end
+local function forward() local y,p=math.rad(yaw),math.rad(pitch) return V(-math.sin(y)*math.cos(p),math.sin(p),-math.cos(y)*math.cos(p)) end
+sdk.get_primary_camera=function() return obj("camera",{get_FOV=60.0,get_WorldMatrix=function() local f=forward() return {[2]=V(-f.x,-f.y,-f.z),[3]=cam_pos} end}) end
+local WALL=nil sdk.create_instance=function(t) assert(t:find("^via.physics.CastRay"),t) local o=obj(t,{get_NumContactPoints=function() return WALL and #WALL or 0 end,getContactCollidable=function(i) return obj("col",{get_GameObject=WALL[i+1]}) end}) o.add_ref=function() return o end return o end
+local find=sdk.find_type_definition sdk.find_type_definition=function(t) local d=find(t) if not t:find("Cast") and t~="via.physics.System" then return d end
+ return {get_method=function(_,m) return {call=function(_,_,q,r) if m:find("^castRay") then RAYS=(RAYS or 0)+1 assert(q._n=="via.physics.CastRayQuery" and r._n=="via.physics.CastRayResult") end return "filter" end} end} end
+local function enemy(x,z,joints,name) local e={dead=false,x=x,z=z} local tr
+ local function joint(n,y) return obj("j",{get_Name=n,get_Position=function() return V(e.x,y,e.z) end}) end
+ local js=joints and {joint("Root",0),joint("Spine_1",1.0),joint("Head",1.7)}
+ tr=obj("tr",{get_Position=function() return V(e.x,0,e.z) end,get_Joints=js and {get_elements=function() return js end} or nil}) tr.m.get_Root=tr
+ e.go=obj("ego",{get_Transform=tr,get_Name=name or "em1240_00",get_Valid=true,set_TimeScale=function() end})
+ e.dc=obj("dc",{get_isDead=function() return e.dead end,get_health=25.0,get_maxHealth=100.0})
+ e.conf=obj("conf",{get_GameObject=e.go,getReferenceContainer=obj("new empty rc"),get_references=obj("rc",{get_damageController=e.dc})}) return e end
+local near,far=enemy(-1,-10,true),enemy(3,-10,true,"em9999_01")
+S["app.EnemyManager"].m["getActiveEnemy()"]=list{near.conf,far.conf}
+local shapes={} draw=setmetatable({world_to_screen=function(p) if p.z<0 then return {x=500+p.x*10,y=500-p.y*100} end end},{__index=function(_,n) return function(...) shapes[#shapes+1]={n,...} end end})
+imgui.get_display_size=function() return {x=1000,y=800} end
+local function count(n) local c=0 for _,s in ipairs(shapes) do if s[1]==n then c=c+1 end end return c end
+local function step() tick() late() cbs.on_application_entry() shapes={} frame() end
+local function off(e,y) local f,d=forward(),V(e.x-cam_pos.x,y-cam_pos.y,e.z-cam_pos.z) local l=math.sqrt(d.x^2+d.y^2+d.z^2) return math.deg(math.acos(math.min(1,(f.x*d.x+f.y*d.y+f.z*d.z)/l))) end
+local seen_text,text={},imgui.text imgui.text=function(s) seen_text[s]=true end
+step() eq(#shapes,0,"nothing drawn when off") eq(yaw,0,"camera untouched when off")
+set("ESP",true) step() eq(count("outline_rect"),2,"both enemies boxed") eq(shapes[1][6],0xFF40FF40,"visible colour") eq(yaw,0,"ESP does not aim")
+do local labels={} for _,s in ipairs(shapes) do if s[1]=="text" then labels[#labels+1]=s[2]:match("^%S+") end end eq(table.concat(labels,","),"Lycan,em9999_01","known enemies named, others keep their code") end
+ ui() eq(seen_text["Enemies: 2 active, 2 tracked"],true,"enemy count shown") imgui.text=text
+local wall=obj("wall",{get_Transform=obj("wt",{})}) local held=obj("held",{get_Transform=obj("ht",{get_Root=near.go.m.get_Transform})}) local mine=obj("mine",{get_Transform=obj("mt",{get_Root=tr})})
+local function colour() step() step() return shapes[1][6] end
+WALL={wall} eq(colour(),0xFF4060FF,"hidden colour") WALL={held,wall} eq(colour(),0xFF40FF40,"enemy hit before the wall") WALL={go,mine,wall} eq(colour(),0xFF4060FF,"player and own gun ignored") WALL={go} eq(colour(),0xFF40FF40,"nothing but the player in the way") WALL=nil step()
+RAYS=0 cbs.on_application_entry() eq(RAYS,0,"no rays while rendering")
+near.dead=true step() eq(count("outline_rect"),1,"dead enemy dropped at once") near.dead=false
+saved.esp_distance=5.0 step() eq(count("outline_rect"),0,"range limit") saved.esp_distance=60.0
+near.z=10 step() eq(count("outline_rect"),1,"enemy behind the camera not drawn") near.z=-10
+saved.aim_smooth=0.0 set("Aimbot",true) aiming=false step() eq(yaw,0,"no aim while the gun is down") eq(count("outline_circle"),1,"area shown")
+aiming=true step() eq(off(near,1.7)<0.01,true,"snaps to the head of the closest enemy") eq(yaw>0,true,"left is positive yaw")
+near.x=-1.5 far.x=-1.2 step() eq(off(near,1.7)<0.01,true,"stays on its target when another gets closer")
+near.dead=true step() eq(off(far,1.7)<0.01,true,"moves on after a kill") near.dead=false
+saved.aim_point=2 step() eq(off(far,1.0)<0.01,true,"body") saved.aim_point=1
+yaw,pitch=0,0 WALL={wall} step() step() eq(yaw,0,"no aim through walls") set("Only enemies in the open",false) step() eq(yaw~=0,true,"through walls when allowed") set("Only enemies in the open",true) WALL=nil
+yaw,pitch=120,0 step() eq(yaw,120,"enemy outside the area ignored")
+yaw,pitch=0,0 step() yaw,pitch=0,0 tick() tick() tick() late() eq(off(near,1.7)<0.01 or off(far,1.7)<0.01,true,"no build-up while paused")
+near.x,near.z=-1,10 far.dead=true yaw,pitch=-175,0 step() eq(off(near,1.7)<0.01,true,"takes the short way round") near.z=-10
+saved.aim_smooth=10.0 yaw,pitch=0,0 local before=off(near,1.7) step() local after=off(near,1.7) eq(after<before and after>0.5,true,"smoothing turns part of the way") for _=1,60 do step() end eq(off(near,1.7)<0.05,true,"and gets there")
+status.m.get_isEventActionActive=true yaw,pitch=0,0 step() eq(yaw,0,"no aim during events") status.m.get_isEventActionActive=nil
+local blob=enemy(0.5,-8,false) S["app.EnemyManager"].m["getActiveEnemy()"]=list{blob.conf} saved.aim_smooth=0.0 yaw,pitch=0,0 tick() late() step() eq(off(blob,1.0)<0.01,true,"enemy without joints")
+KEYS={[0x69]=true} frame() KEYS={} frame() eq(saved.esp,false,"ESP hotkey") KEYS={[0x60]=true} frame() KEYS={} frame() eq(saved.aimbot,false,"aimbot hotkey")
+step() eq(#shapes,0,"all off again") eq(ERR,nil,"no targeting errors")
+set("ESP",true) set("Aimbot",true) step() eq(count("outline_rect"),1,"back on") local tries=0
+blob.dc.m.get_isDead=function() tries=tries+1 error("caught (...) exception",0) end step() eq(tries,1,"stops at the first engine error") for _=1,5 do step() end eq(tries,1,"and does not try again") eq(#shapes,0,"nothing left on screen")
+ERR=nil set("ESP",false) set("Aimbot",false) end
 cbs.on_script_reset() eq(ERR,nil,"no errors logged")

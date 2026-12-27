@@ -30,12 +30,25 @@ except Exception as e:
     failed = True
 
 if args.sdk:
-    known = set(re.findall(r"^  M .*?([\w.<>|]+)\(", args.sdk.read_text(encoding="utf-8"), re.M))
+    methods = re.findall(r"^  M .*?([\w.<>|]+)\((.*)\)$", args.sdk.read_text(encoding="utf-8"), re.M)
+    known = {name for name, _ in methods}
     source = SCRIPT.read_text(encoding="utf-8")
+    source = re.sub(r'"\s*\.\.\s*"', "", source)  # names split over several strings
     used = set(re.findall(r'(?:call\(|try_call\([^"\n]*?)"(\w+)', source))
     missing = sorted(used - known)
     print(f"{len(used)} game methods used, missing from the dump: {missing or 'none'}")
     failed |= bool(missing)
+
+    # Lua cannot pass a variable by reference. Passing the object instead corrupts the engine.
+    by_ref, by_value = set(), set()
+    for name, params in methods:
+        (by_ref if re.search(r"(^|, )ref ", params) else by_value).add(name)
+        types = ", ".join(p.rsplit(" ", 1)[0].removeprefix("ref ") for p in params.split(", ")) if params else ""
+        (by_ref if re.search(r"(^|, )ref ", params) else by_value).add(f"{name}({types})")
+    called = set(re.findall(r'(?:call|get_method)\("([^"]+)"', source))
+    unsafe = sorted(n for n in called if n in by_ref and n not in by_value)
+    print(f"calls with ref parameters: {unsafe or 'none'}")
+    failed |= bool(unsafe)
 
 print("FAILED" if failed else "All tests passed")
 sys.exit(failed)

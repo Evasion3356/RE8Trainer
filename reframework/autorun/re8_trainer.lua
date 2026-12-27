@@ -57,21 +57,25 @@ local KEY_ITEM_CATEGORY = 290592539 -- app.ItemCategory.KeyItemHash
 local WEAPON_CATEGORY = 778879675 -- app.ItemCategory.WeaponHash
 local SUBWEAPON_CATEGORY = 4025304392 -- app.ItemCategory.SubWeaponHash
 
--- IDs are the app.ObjectNames constants.
+-- Story items. IDs are the app.ObjectNames constants of the ri codes.
 local SPAWNABLE = {
-    { "Handgun ammo",       4035742995 },
-    { "Shotgun ammo",       2210366667 },
-    { "Rifle ammo",         3673799677 },
-    { "Sniper rifle ammo",  4068437833 },
-    { "Magnum ammo",        2599349137 },
-    { "Explosive rounds",   3315066367 },
-    { "Flash rounds",       1176308768 },
-    { "First aid med",      1307368417 },
-    { "Pipe bomb",          4132672452 },
-    { "Mine",               3842303757 },
-    { "Herb",               1509740447 },
-    { "Gunpowder",          2050946564 },
-    { "Chem fluid",         354140928 },
+    { "Handgun ammo",       1179972000 }, -- ri2010
+    { "Shotgun ammo",       1731811000 }, -- ri2020
+    { "Rifle ammo",         3188868396 }, -- ri2041
+    { "Sniper rifle ammo",  3919597625 }, -- ri2040
+    { "Magnum ammo",        2182652875 }, -- ri2043
+    { "Rocket pistol ammo", 2275184395 }, -- ri2050
+    { "Explosive rounds",   1927571624 }, -- ri2042
+    { "Flashbang",          1583016682 }, -- ri2030
+    { "First aid med",      1429493426 }, -- ri1020
+    { "Pipe bomb",          1042576120 }, -- ri3044
+    { "Mine",               3213662355 }, -- ri3051
+    { "Lockpick",           2549049308 }, -- ri2045
+    { "Herb",               1166469749 }, -- ri4000
+    { "Rusted scrap",       1394398957 }, -- ri4001
+    { "Metal scrap",        3397831806 }, -- ri4002
+    { "Chem fluid",         526649991 }, -- ri4003
+    { "Gunpowder",          3461208890 }, -- ri4004
 }
 local spawn_labels = {}
 for i, e in ipairs(SPAWNABLE) do spawn_labels[i] = e[1] end
@@ -813,6 +817,41 @@ local function buy_boost(boost)
         or (boost[1] .. " is not available for this character")
 end
 
+local function add_item(name, id, count, deadline)
+    if not player or not player.inventory then return end
+    local specs = sdk.get_managed_singleton("app.ItemSpecification")
+    local prefab, spec = specs:call("findPrefab", id), specs:call("findItemSpec", id)
+    local basic = spec and spec:call("get_basic")
+    if not prefab or not basic then
+        last_message = name .. " is not available here"
+        return
+    end
+    if not prefab:call("get_Ready") then
+        deadline = deadline or os.clock() + 5
+        if os.clock() > deadline then
+            last_message = name .. " did not load in time"
+            return
+        end
+        prefab:call("set_Standby", true)
+        queue(function() add_item(name, id, count, deadline) end)
+        return
+    end
+    local function total() return player.inventory:call("getTotalStackSize", id, true, false) end
+    -- One full stack at a time, until done or the inventory takes no more.
+    local start = total()
+    local stack, have = math.max(basic:call("get_maxStackSize"), 1), start
+    while have - start < count do
+        sdk.get_managed_singleton("app.InventoryManager")
+            :call("createAndAddItem", id, math.min(stack, count - (have - start)), 0, 0)
+        local now = total()
+        if now <= have then break end
+        have = now
+    end
+    local added = have - start
+    last_message = added >= count and ("Added " .. added .. "x " .. name)
+        or ("Added " .. added .. " of " .. count .. "x " .. name .. " (no more room)")
+end
+
 local EMPTY_ID = 2180083513 -- hash of an empty name; recipes that need no unlock use this or 0
 
 local function add_all_recipes()
@@ -1106,13 +1145,7 @@ local function draw_inventory()
     if changed then spawn_count = v end
     if imgui.button("Add item") then
         local entry, count = SPAWNABLE[spawn_index], spawn_count
-        queue(function()
-            if not player then return end
-            local item = sdk.get_managed_singleton("app.InventoryManager")
-                :call("createAndAddItem", entry[2], count, 0, 0)
-            last_message = item and ("Added " .. count .. "x " .. entry[1])
-                or ("Could not add " .. entry[1] .. " (inventory full?)")
-        end)
+        queue(function() add_item(entry[1], entry[2], count) end)
     end
 
     if view.weapons then

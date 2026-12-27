@@ -56,7 +56,7 @@ After a game update, dump again and run the tests with `--sdk`. Method names tha
 
 Hooks are confirmed to attach in the real game, but the features have only been tested against the mock. Least certain: move speed, freeze enemies, adding items and weapons. Update this section as they are confirmed in play.
 
-Known wrong: the `SPAWNABLE` IDs behind "Add item" are hashes of `it` names, and none of them are in the game's item tables.
+`SPAWNABLE` holds the story copies. "Add item" adds one full stack at a time, up to `BasicSpec.get_maxStackSize`.
 
 The shop, save menu and discard buttons are unconfirmed in play. Attaching and removing weapon parts is unconfirmed in play. The game never removes parts; `detach_part` relies on `applyCustomMesh` and `makeCustomParameter` rebuilding everything from `CustomPartsWorks`.
 

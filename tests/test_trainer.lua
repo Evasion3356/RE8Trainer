@@ -81,7 +81,7 @@ eq(fire(R1,{0,inv.addr,work.addr,3},n),0,"reduce->0"); eq(fire(R1,{0,inv.addr,ke
 eq(fire(R2,{0,inv.addr,55,2},n),0,"reduce by id->0"); FOUND=list{} eq(fire(R2,{0,inv.addr,55,2},n),2,"unknown id untouched")
 SHOP=true eq(fire(R1,{0,inv.addr,work.addr,3},n),3,"shop untouched") SHOP=false
 click("Heal") eq(HEAL,100.0,"heal"); click("Save position") click("Load position") eq(POS,"POS","pos") eq(WARP,true,"warp")
-click("+1000##lei") eq(MONEY,1000,"lei") click("+10000##cp") eq(CP,10000,"cp") click("Add item") eq(ADD[2],10,"add item")
+click("+1000##lei") eq(MONEY,1000,"lei") click("+10000##cp") eq(CP,10000,"cp")
 tap(0x61) eq(saved.god_mode,false,"hotkey toggles once"); tap(0x65) tick() eq(ETS,0.0,"freeze") tap(0x65) tick() eq(ETS,1.0,"unfreeze")
 saved.game_speed=0.5 saved.move_speed=2.0 tick() eq(TS,0.5,"slow") eq(SPEED,2.0,"fast") saved.game_speed=1.0 saved.move_speed=1.0 tick() eq(TS,1.0,"restored") eq(SPEED,1.0,"restored speed") TS=nil tick() eq(TS,nil,"time scale left alone at 1x")
 CLICK={["Rebind##heal"]=true} ui() CLICK={} KEYS={[0x70]=true} frame() eq(saved.keys.heal,0x70,"rebind") KEYS={} frame()
@@ -198,4 +198,14 @@ local function recipe(key,id) return obj("r",{get_keyItemID=key,get_itemID=id}) 
 S["app.ItemSpecification"].m.getItemCompoundList=list{obj("a",{get_units=list{recipe(601,1),recipe(602,1),recipe(0,1)}}),obj("b",{get_units=list{recipe(603,1),recipe(604,14),recipe(2180083513,1)}})}
 click("Add all crafting recipes") eq(own[601],true,"recipe added") eq(own[603],true,"recipe from second file added") eq(calls,2,"owned and always-known recipes left alone")
 eq(own[604],nil,"recipe whose item does not exist skipped") click("Add all crafting recipes") eq(calls,2,"nothing added twice") end
+do local im,specs=S["app.InventoryManager"].m,S["app.ItemSpecification"].m
+local add,total,find,room=im.createAndAddItem,inv.m.getTotalStackSize,specs.findPrefab,99 local have,sizes=0,{}
+inv.m.getTotalStackSize=function() return have end
+specs.findItemSpec=obj("spec",{get_basic=obj("basic",{get_maxStackSize=4})})
+im.createAndAddItem=function(id,n) sizes[#sizes+1]=n have=math.min(have+n,room) end
+READY=false click("Add item") eq(#sizes,0,"item waits for its prefab") READY=true tick()
+eq(table.concat(sizes,","),"4,4,2","item added in full stacks") eq(have,10,"whole amount added")
+room=15 click("Add item") eq(have,15,"stops when the inventory is full")
+specs.findPrefab=function() end sizes={} click("Add item") eq(#sizes,0,"item missing in this mode not added")
+im.createAndAddItem,inv.m.getTotalStackSize,specs.findPrefab=add,total,find end
 cbs.on_script_reset() eq(ERR,nil,"no errors logged")

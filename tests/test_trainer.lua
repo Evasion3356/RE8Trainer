@@ -18,9 +18,10 @@ work=obj("work",{get_isHidden=false,get_itemID=4035742995,get_stackSize=function
 key=obj("key",{get_isHidden=false,get_itemID=1,get_stackSize=1,get_itemCategoryHash=290592539})
 items=list{obj("i",{get_work=work}),obj("k",{get_work=key})}
 FOUND=items
-inv=obj("inv",{get_money=100,get_items=items,addMoney=function(n) MONEY=n end,findItems=function() return FOUND end})
+BAGS,LEVEL,BOOST=0,1,{}
+inv=obj("inv",{getTotalStackSize=function() return BAGS end,addExtendLevel=function() LEVEL=LEVEL+1 end,get_extendLevel=function() return obj("lv",{get_value=LEVEL}) end,get_money=100,get_items=items,addMoney=function(n) MONEY=n end,findItems=function() return FOUND end})
 pd=obj("pd",{get_health=50.0,get_maxHealth=100.0,recoveryHealthAll=function(n) HEAL=n end})
-ed=obj("ed"); order=obj("order",{setMoveSpeedRate=function(n) SPEED=n end}); status=obj("status",{get_isInShop=function() return SHOP end})
+ed=obj("ed"); order=obj("order",{customLevelUp=function(h) UPS=(UPS or 0)+1 if not NOBOOST then BOOST[h]=true end end,setMoveSpeedRate=function(n) SPEED=n end}); status=obj("status",{isApplyCustomize=function(h) return BOOST[h]==true end,get_isInShop=function() return SHOP end})
 cont=obj("cont",{get_damageController=pd,get_characterOrder=order,get_characterStatus=status,get_inventory=inv})
 upd=obj("upd",{get_playerContainer=cont},{isa="app.PlayerUpdaterBase"})
 tr=obj("tr",{get_Position="POS",set_Position=function(p) POS=p end}); cc=obj("cc",{warp=function() WARP=true end})
@@ -33,16 +34,19 @@ READY=false HAVE=false
 inv.m.hasItem=function() return HAVE end
 S["app.InventoryManager"].m.createAndAddItem=function(...) ADD={...} if NOROOM~=true and ADD[1]<100 then HAVE=true end return {} end
 prefab=obj("prefab",{get_Ready=function() return READY end,set_Standby=function() STANDBY=true end})
-local function spec(id,cat,max,name,gun,dummy) return obj("spec",{get_itemID=id,get_isDummy=dummy or false,categoryOf=obj("c",{get_hash=cat}),get_basic=obj("b",{get_maxStackSize=max,get_nameMessageID=name}),
+local function spec(id,cat,max,name,gun,dummy,fits) return obj("spec",{get_itemID=id,get_attachment=obj("at",{get_equipTarget=obj("et",{get_itemID=fits or 0})}),get_isDummy=dummy or false,categoryOf=obj("c",{get_hash=cat}),get_basic=obj("b",{get_maxStackSize=max,get_nameMessageID=name}),
  get_weapon=obj("w",{get_IsGunSpec=gun,get_includableItems=gun and list{obj("inc",{get_itemID=77,get_maxIncludeStackSize=8})} or nil})}) end
 S["app.ItemSpecification"]=obj("is",{findPrefab=function(id) if id~=14 then return prefab end end,get_itemSpecsList=list{obj("d",{},{SpecUnits=list{
- spec(10,778879675,1,"Zed",true),spec(11,778879675,1,"Axe",false),spec(12,1053957234,1,"Ammo",false),spec(13,4025304392,5,"Bomb",false),spec(14,778879675,1,"NoPrefab",true),spec(15,778879675,1,"Zed",true),spec(16,778879675,1,"",false),spec(17,778879675,1,"Dummy",true,true),spec(10,778879675,1,"Zed",true)}})}})
+ spec(10,778879675,1,"Zed",true),spec(11,778879675,1,"Axe",false),spec(12,1053957234,1,"Ammo",false),spec(13,4025304392,5,"Bomb",false),spec(14,778879675,1,"NoPrefab",true),spec(15,778879675,1,"Zed",true),spec(16,778879675,1,"",false),spec(17,778879675,1,"Dummy",true,true),spec(10,778879675,1,"Zed",true),
+ spec(30,1917607544,1,"Sight",false,false,10),spec(14,1917607544,1,"No prefab",false,false,10),spec(31,1917607544,1,"Other gun",false,false,11),
+ spec(20,778879675,1,"Axe",false),spec(21,778879675,1,"Axe",false),spec(22,778879675,1,"<COLOR FF0000>#Rejected#</COLOR> Item_VillageProto_001",false)}})}})
 scene=obj("scene",{set_TimeScale=function(n) TS=n end})
 gun=obj("gun",{get_isPlayerEquip=true,get_work=work})
-sdk={get_managed_singleton=function(n) return S[n] end,typeof=function(n) return n end,to_ptr=function(x) return x end,to_int64=function(x) return x end,
+sdk={PreHookResult={SKIP_ORIGINAL="skip"},get_managed_singleton=function(n) return S[n] end,typeof=function(n) return n end,to_ptr=function(x) return x end,to_int64=function(x) return x end,
  to_float=function(x) return x end,float_to_ptr=function(x) return x end,to_managed_object=function(a) return ptr[a] end,
- find_type_definition=function(t) return {get_method=function(_,m) return {t=t,m=m,call=function(_,_,a2) if t=="via.gui.message" then return a2 end return scene end} end,
-  get_fields=function() return {{get_name=function() return "it99_x" end,is_static=function() return true end,get_data=function() return 1 end}} end} end,
+ find_type_definition=function(t) return {get_field=function(_,f) return {get_data=function() return f end} end,get_method=function(_,m) return {t=t,m=m,call=function(_,_,a2)
+  if t=="app.GlobalService" then PAUSE=m=="requestPause" assert(a2=="InGamePartialNoMenu") return end if t=="app.PauseProxy" then return PAUSE==true end if t=="via.gui.message" then return a2 end return scene end} end,
+  get_fields=function() local t={} for n,id in pairs{ri9999=1,ri3085=20,ri3037=21,ri3034=22} do t[#t+1]={get_name=function() return n end,is_static=function() return true end,get_data=function() return id end} end return t end} end,
  hook=function(m,a,b) hooks[m.m]={a,b} if m.m=="shoot" then SHOOTS=(SHOOTS or 0)+1 end end}
 local st; thread={get_hook_storage=function() return st end}
 function fire(m,args,orig) st={}; hooks[m][1](args); local r=hooks[m][2](orig(args)); return r end
@@ -83,6 +87,8 @@ saved.game_speed=0.5 saved.move_speed=2.0 tick() eq(TS,0.5,"slow") eq(SPEED,2.0,
 CLICK={["Rebind##heal"]=true} ui() CLICK={} KEYS={[0x70]=true} frame() eq(saved.keys.heal,0x70,"rebind") KEYS={} frame()
 ADD=nil tick() ui()
 eq(table.concat(LABELS,"|"),"Axe|Item 00000010|Zed [Item 0000000A]|Zed [Item 0000000F]","weapon list filtered, sorted, labelled")
+set("Show weapons from other modes",true) ui() eq(table.concat(LABELS,"|"),"Axe|Axe (Mercenaries)|Item 00000010|Zed [Item 0000000A]|Zed [Item 0000000F]","other modes shown on request, labelled")
+set("Show weapons from other modes",false)
 PICK=3 click("Add weapon") eq(STANDBY,true,"asks prefab to load") eq(ADD,nil,"not created while loading")
 READY=true tick() eq(table.concat(ADD,","),"10,1,77,8","gun added with full magazine")
 ADD=nil click("Add weapon") eq(ADD,nil,"duplicate refused")
@@ -91,10 +97,12 @@ HAVE=false READY=false ADD=nil click("Add weapon") for _=1,10 do tick() end READ
 
 LV={0,0,2,1} local works={} for i=1,4 do works[i]=obj("lv",{get_customizedLevel=function() return LV[i] end,set_customizedLevel=function(n) LV[i]=n end}) end
 local function units(n) local t={} for i=1,n do t[i]=obj("u") end return obj("cu",{get_units=list(t)}) end
+PARTS={} plist=list(PARTS) plist.m.Add=function(p) PARTS[#PARTS+1]=p end plist.m.RemoveAt=function(i) table.remove(PARTS,i+1) end
+sdk.create_instance=function(t) assert(t=="app.ItemCore.InstanceWork.CustomPartsWork") local p=obj("cpw") p.m.set_itemID=function(v) p.m.get_itemID=v end p.m.set_isActive=function(v) p.m.get_isActive=v end p.add_ref=function() return p end return p end
 MADE=0 GW={inc=30} FULL=30
-gwork=obj("gwork",{get_isHidden=false,get_itemID=10,get_stackSize=1,get_itemCategoryHash=778879675,get_customParameterWork=list(works),getMaxIncludeStackSize=function() return FULL end,
+gwork=obj("gwork",{get_isHidden=false,get_itemID=10,get_stackSize=1,get_itemCategoryHash=778879675,get_customParameterWork=list(works),get_customPartsWork=plist,getMaxIncludeStackSize=function() return FULL end,
  get_includeStackSize=function() return GW.inc end,set_includeStackSize=function(n) GW.inc=n end})
-gitem=obj("gitem",{get_work=gwork,makeCustomParameter=function() MADE=MADE+1 end,get_spec=obj("gs",{get_basic=obj("gb",{get_nameMessageID="LEMI"}),
+gitem=obj("gitem",{get_work=gwork,onAttachment=function(p) ONATT=p end,makeCustomParameter=function() MADE=MADE+1 end,get_spec=obj("gs",{get_basic=obj("gb",{get_nameMessageID="LEMI"}),
  get_weapon=obj("gw",{get_IsGunSpec=true,get_performance=obj("gp",{get_customCostUnits=list{units(5),units(3),units(0),units(4)}})})})})
 inv.m.get_items=list{gitem,obj("i",{get_work=work})} INV=true inv.m.findItemCore=function() return INV and gitem or nil end
 tick() ui() ERR=nil
@@ -105,6 +113,20 @@ click("Max all##gun1") eq(lv(),"5,3,2,4","max all, stat without upgrades untouch
 tick() ui() click("+##gun1_3") eq(LV[4],4,"cannot exceed max")
 FULL=10 click("Stock##gun1") eq(lv(),"0,0,2,0","back to stock") eq(GW.inc,10,"magazine clamped to new capacity")
 INV=false click("Max all##gun1") eq(lv(),"0,0,2,0","sold gun ignored") INV=true
+do local find=inv.m.findItems HIDDEN=nil SIGHT=nil
+local sight=obj("sight",{get_work=obj("sw",{set_isHidden=function(v) HIDDEN=v end,get_isHidden=function() return HIDDEN end})})
+inv.m.findItems=function(id) if id==30 then return list{SIGHT} end return find(id) end
+S["app.InventoryManager"].m.createAndAddItem=function(id) ADDS=(ADDS or 0)+1 if not FULLINV then SIGHT=sight end end
+local before=MADE READY=true FULLINV=true click("Attach Sight##gun1") for _=1,10 do tick() end eq(#PARTS,0,"full inventory attaches nothing") eq(ADDS,1,"part added only once")
+FULLINV=false click("Attach Other gun##gun1") click("Attach No prefab##gun1") tick() eq(ADDS,1,"parts for other guns not offered")
+click("Attach Sight##gun1") tick() tick() eq(#PARTS,1,"part registered on the gun") eq(PARTS[1].m.get_itemID,30,"right part") eq(PARTS[1].m.get_isActive,true,"part active")
+eq(HIDDEN,true,"part item hidden") eq(ONATT,sight,"gun told about the part") eq(MADE,before+1,"stats rebuilt")
+click("Attach Sight##gun1") tick() eq(#PARTS,1,"not attached twice") tick() ui()
+inv.m.removeItem=function(w,destroy) assert(destroy==true) GONE=w SIGHT=nil end
+gitem.m.get_specialAttachmentItemId=30 gitem.m.get_isAttachmentSpecialItem=true click("Remove Sight##gun1") eq(#PARTS,1,"special part not removed")
+gitem.m.get_isAttachmentSpecialItem=false before=MADE GW.inc=30 FULL=10 click("Remove Sight##gun1")
+eq(#PARTS,0,"part taken off") eq(MADE,before+1,"stats rebuilt after removal") eq(GW.inc,10,"magazine clamped after removal") eq(GONE,sight.m.get_work,"hidden part item removed")
+tick() ui() click("Attach Sight##gun1") tick() tick() eq(#PARTS,1,"can be attached again") inv.m.findItems=find end
 local G={RecoilXAngle=2.0,RecoilYAngle=3.0,Radius=0.5,DiffusionRadius=0.25}
 local gs=obj("gunspec",{},G) gun.m.get_spec=obj("sp",{get_weapon=obj("wp",{get_gun=gs})})
 local pg=obj("pg",{get_weaponGun=gun}) local cur=function() return G.RecoilXAngle..","..G.RecoilYAngle..","..G.Radius..","..G.DiffusionRadius end
@@ -113,6 +135,67 @@ eq(SHOOTS,6,"all six player gun classes hooked")
 fire("shoot",{0,pg.addr},shot) eq(seen,"2.0,3.0,0.5,0.25","shot unchanged when off")
 set("No recoil",true) fire("shoot",{0,pg.addr},shot) eq(seen,"0.0,0.0,0.5,0.25","recoil removed during shot") eq(cur(),"2.0,3.0,0.5,0.25","recoil restored after")
 set("No recoil",false) set("No spread",true) fire("shoot",{0,pg.addr},shot) eq(seen,"2.0,3.0,0.0,0.0001","spread removed during shot") eq(cur(),"2.0,3.0,0.5,0.25","spread restored after")
+local ret=obj("ret",{setHolding=function(id) HOLD=id end})
+for _,m in ipairs{"setFiring","setRoughHolding"} do HOLD=nil
+ set("No spread",false) eq(hooks[m][1]({0,ret.addr,77}),nil,m.." untouched when off") eq(HOLD,nil,m.." not replaced when off")
+ set("No spread",true) eq(hooks[m][1]({0,ret.addr,77}),"skip",m.." skipped") eq(HOLD,77,m.." shows steady crosshair") end
 gun.m.get_isPlayerEquip=false set("No reload (magazine never empties)",true) eq(fire("get_isLoadNumInfinity",{0,gun.addr},r(0)),0,"other people's guns not infinite")
 gun.m.get_isPlayerEquip=true eq(fire("get_isLoadNumInfinity",{0,gun.addr},r(0)),1,"player's gun infinite")
+do local flow=obj("flow",{get_isExecute=function() return SAVING end,requestSlotSaveData=function() if FAIL then error("boom") end SAVING=true end}) S["app.SaveLoadFlowManager"]=flow SAVING=false PAUSE=false
+click("Open typewriter (save)") eq(SAVING,true,"save menu requested") eq(PAUSE,true,"game paused for the save menu") tick() eq(PAUSE,true,"stays paused while it is open")
+SAVING=false tick() eq(PAUSE,false,"unpaused after saving")
+FAIL=true click("Open typewriter (save)") eq(PAUSE,false,"unpaused when opening fails") assert(ERR:find("boom")) ERR=nil FAIL=false
+local op,valid=0,true local res=obj("res",{get_operation=function() return op end}) res.add_ref=function() return res end
+local mk=sdk.create_instance sdk.create_instance=function(t) return t=="app.GUIShop.OperationResult" and res or mk(t) end
+local h=obj("h",{isValid=function() return valid end,get_driver=obj("drv",{get_order=obj("ord",{openShop=function(m,c,e,r) SHOPARGS=table.concat({m,c,tostring(e)},",") assert(r==res) end})})}) h.add_ref=function() return h end
+S["app.GUIManager"]=obj("gm",{createGUI=function(id) GUI=id return h end}) S["app.ShopAssortmentManager"]=obj("sam",{get_shopAssortment=0,activateShop=function(id) ASSORT=id end})
+click("Open the Duke's shop") eq(GUI,4030750821,"shop GUI created") eq(SHOPARGS,"Menu,0,true","shop opened on its menu") eq(ASSORT,3294197828,"default stock when none is active") eq(PAUSE,true,"paused in shop")
+set("Unlimited items and reserve ammo",true) eq(fire(R1,{0,inv.addr,work.addr,3},n),3,"selling really removes the item")
+GUI=nil click("Open the Duke's shop") eq(GUI,nil,"not opened twice") op=2238269272 tick() eq(PAUSE,false,"unpaused after the shop")
+eq(fire(R1,{0,inv.addr,work.addr,3},n),0,"unlimited items back after the shop")
+op=0 click("Open the Duke's shop") valid=false tick() eq(PAUSE,false,"unpaused if the shop disappears")
+PAUSE=true GUI=nil click("Open the Duke's shop") eq(GUI,nil,"not opened over another menu") PAUSE=false
+local knife,right=obj("knife"),gitem gitem.m.get_isPlayerEquip=true GONE=nil
+cont.m.get_equipController=obj("eq",{get_equipWeaponRight=function() return right end})
+click("Discard##item1") eq(GONE,nil,"gun in hand not discarded") right=knife click("Discard##item1") eq(GONE,gwork,"item discarded") end
+do UPS=0 click("Unlock Max health 1") eq(BOOST[3522779904],true,"health boost unlocked") eq(UPS,1,"boost applied once")
+BOOST[4216644824]=true click("Unlock Move speed") eq(UPS,1,"owned boost not applied again")
+NOBOOST=true click("Unlock Guard strength 1") eq(BOOST[1003293312],nil,"unsupported boost reported, not faked") NOBOOST=false
+local im=S["app.InventoryManager"].m local add,hook_runs=im.createAndAddItem,false
+im.createAndAddItem=function(id) assert(id==269218988) if FULLINV then return end BAGS=BAGS+1 if hook_runs then LEVEL=LEVEL+1 end end
+FULLINV=false BAGS,LEVEL=0,1 READY=false STANDBY=nil click("Add inventory space") eq(BAGS,0,"waits for the bag prefab") eq(STANDBY,true,"bag prefab requested")
+READY=true tick() eq(BAGS,1,"bag added") eq(LEVEL,2,"case grown")
+hook_runs=true click("Add inventory space") eq(LEVEL,3,"not grown twice when the game already did it")
+FULLINV=true click("Add inventory space") eq(LEVEL,3,"no growth without the bag") FULLINV=false
+click("Add inventory space") eq(BAGS,3,"third bag") im.createAndAddItem=add end
+do local note,buttons="The game has no upgrades or attachments for this gun.",{}
+local perf=gitem.m.get_spec.m.get_weapon.m.get_performance local units,work_id=perf.m.get_customCostUnits,gwork.m.get_itemID
+local text,button=imgui.text,imgui.button
+imgui.text=function(t) text(t) if t==note then NOTE=true end end imgui.button=function(l) buttons[l]=true return button(l) end
+perf.m.get_customCostUnits=obj("none",{get_Count=0}) gwork.m.get_itemID=987654 NOTE=nil tick() ui() tick() buttons={} ui()
+eq(NOTE,true,"gun without upgrades listed with a note") eq(buttons["Max all##gun1"],nil,"no upgrade buttons on it")
+perf.m.get_customCostUnits=units gwork.m.get_itemID=work_id imgui.text,imgui.button=text,button end
+do local herb,med=501,502
+S["app.ItemSpecification"].m.getItemCompoundList=list{}
+local function count(id,have) return fire("getTotalStackSize",{0,inv.addr,id,1,0},function() return have end) end
+local function crafting(fn) local v fire("compoundImplement",{0,0},function() v=fn() end) return v end
+local function use() return fire(R2,{0,inv.addr,herb,2,1,0},function(x) return x[4] end) end
+set("Unlimited items and reserve ammo",false) set("Craft without materials",true)
+eq(crafting(function() return count(herb,0) end),0,"nothing faked before recipes load") assert(ERR:find("no crafting materials")) ERR=nil
+S["app.ItemSpecification"].m.getItemCompoundList=list{obj("data",{get_units=list{obj("recipe",{get_materialUnits=list{obj("mat",{get_itemID=herb})}})}})}
+set("Craft without materials",false)
+eq(crafting(function() return count(herb,0) end),0,"real material count when off") eq(crafting(use),2,"materials used when off")
+set("Craft without materials",true)
+eq(crafting(function() return count(herb,0) end),99,"materials always in stock while crafting")
+eq(crafting(function() return count(herb,150) end),150,"larger real stock kept")
+eq(crafting(function() return count(med,3) end),3,"other items counted honestly in the craft menu")
+eq(crafting(use),0,"materials not used up")
+eq(crafting(function() return crafting(function() return 1 end) and count(herb,0) end),99,"nested menu calls keep it on")
+eq(count(herb,0),0,"real count outside the craft menu") eq(use(),2,"materials used normally elsewhere") set("Craft without materials",false) end
+do local own,calls={[602]=true},0
+S["app.FileManager"]=obj("fm",{hasRecipe=function(id) return own[id]==true end,addRecipe=function(id) calls=calls+1 own[id]=true end})
+local function recipe(key,id) return obj("r",{get_keyItemID=key,get_itemID=id}) end
+S["app.ItemSpecification"].m.getItemCompoundList=list{obj("a",{get_units=list{recipe(601,1),recipe(602,1),recipe(0,1)}}),obj("b",{get_units=list{recipe(603,1),recipe(604,14),recipe(2180083513,1)}})}
+click("Add all crafting recipes") eq(own[601],true,"recipe added") eq(own[603],true,"recipe from second file added") eq(calls,2,"owned and always-known recipes left alone")
+eq(own[604],nil,"recipe whose item does not exist skipped") click("Add all crafting recipes") eq(calls,2,"nothing added twice") end
 cbs.on_script_reset() eq(ERR,nil,"no errors logged")

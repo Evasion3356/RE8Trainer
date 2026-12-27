@@ -13,6 +13,7 @@ local cfg = {
     no_hit_reaction = false,
     infinite_mag = false,
     infinite_items = false,
+    free_craft = false,
     no_recoil = false,
     no_spread = false,
     one_hit_kill = false,
@@ -84,6 +85,7 @@ local saved_pos = nil
 local speed_applied, game_speed_applied = false, false
 local next_slow_tick = 0
 local jobs = {}
+local open_menu = nil           -- { name, is_open } while a game menu we opened is up
 local hook_status = {}
 local last_error, last_message = nil, nil
 
@@ -280,11 +282,65 @@ for _, name in ipairs({ "PlayerGun", "PlayerGunPl2001", "PlayerGunPl4000", "Play
     hook("app." .. name, "shoot", on_pre_shoot, on_post_shoot)
 end
 
+-- The crosshair does not follow the real spread: it plays an animation per state. Swap
+-- the kick when firing and the wide "rough" state for the steady one.
+for _, name in ipairs({ "setFiring", "setRoughHolding" }) do
+    hook("app.GUIReticleOrder", name, function(args)
+        if not cfg.no_spread then return end
+        sdk.to_managed_object(args[2]):call("setHolding", sdk.to_int64(args[3]) & 0xFFFFFFFF)
+        return sdk.PreHookResult.SKIP_ORIGINAL
+    end, function(ret) return ret end)
+end
+
+-- Free crafting. The craft menu asks getTotalStackSize for every material, so that is
+-- faked, but only for materials and only while the menu's own code runs: the shop and
+-- the rest of the game keep seeing the real amounts.
+local craft_depth = 0
+for _, name in ipairs({ "canCompound", "applyDescription", "applyHasMaterial", "compoundImplement" }) do
+    hook("app.GUIInventoryCraft", name, function()
+        craft_depth = craft_depth + 1
+    end, function(ret)
+        craft_depth = math.max(craft_depth - 1, 0)
+        return ret
+    end)
+end
+
+-- getItemCompoundList is a list of app.ItemCompoundData files, each with its own recipes.
+local function each_recipe(fn)
+    each(sdk.get_managed_singleton("app.ItemSpecification"):call("getItemCompoundList"), function(data)
+        each(data:call("get_units"), fn)
+    end)
+end
+
+local function build_materials()
+    local materials = {}
+    each_recipe(function(recipe)
+        each(recipe:call("get_materialUnits"), function(m) materials[m:call("get_itemID")] = true end)
+    end)
+    if not next(materials) then error("no crafting materials found", 0) end
+    return materials
+end
+
+local function is_material(id)
+    if not player then return false end
+    if not player.materials then player.materials = guarded("material list", build_materials) end
+    return player.materials ~= nil and player.materials[id] == true
+end
+
+hook("app.Inventory", "getTotalStackSize", function(args)
+    thread.get_hook_storage().fake = cfg.free_craft and craft_depth > 0
+        and is_material(sdk.to_int64(args[3]) & 0xFFFFFFFF)
+end, function(ret)
+    if not thread.get_hook_storage().fake then return ret end
+    return sdk.to_ptr(math.max(sdk.to_int64(ret) & 0xFFFFFFFF, 99))
+end)
+
 -- Using, crafting, throwing and reloading all go through reduceItem. Asking it to
 -- remove 0 keeps its non-null Result object, which skipping the call would not.
 -- Key items are left alone so story progress still consumes them, and so is
 -- anything that happens inside the Duke's shop.
 local function in_shop()
+    if open_menu and open_menu.name == "shop" then return true end
     return player ~= nil and try_call(player.status, "get_isInShop") == true
 end
 
@@ -296,6 +352,10 @@ hook("app.Inventory", "reduceItem(app.ItemCore.InstanceWork, System.Int32, Syste
 end, function(ret) return ret end)
 
 hook("app.Inventory", "reduceItem(System.UInt32, System.Int32, System.Boolean, System.Boolean)", function(args)
+    if cfg.free_craft and craft_depth > 0 then
+        args[4] = sdk.to_ptr(0)
+        return
+    end
     if not cfg.infinite_items or in_shop() then return end
     local inventory = sdk.to_managed_object(args[2])
     local found = inventory and inventory:call("findItems", sdk.to_int64(args[3]) & 0xFFFFFFFF, true, false)
@@ -335,7 +395,7 @@ local function item_name(id)
         item_names = {}
         for _, f in ipairs(sdk.find_type_definition("app.ObjectNames"):get_fields()) do
             local name = f:get_name()
-            if f:is_static() and name:match("^it%d") then
+            if f:is_static() and name:match("^ri%d") then
                 local ok, v = pcall(f.get_data, f, nil)
                 if ok and type(v) == "number" then item_names[v & 0xFFFFFFFF] = name end
             end
@@ -360,6 +420,39 @@ end
 -- N uses cost unit N-1, so the highest level is the number of cost units.
 local UPGRADE_NAMES = { "Power", "Rate of fire", "Reload speed", "Ammo capacity" }
 
+-- Attachments by the ID of the gun they fit. Mode copies without a prefab are skipped.
+local function build_parts()
+    local specs = sdk.get_managed_singleton("app.ItemSpecification")
+    local parts, seen = {}, {}
+    each(specs:call("get_itemSpecsList"), function(data)
+        each(data:get_field("SpecUnits"), function(spec)
+            local id, attachment = spec:call("get_itemID"), spec:call("get_attachment")
+            local target = attachment and attachment:call("get_equipTarget")
+            local gun_id = target and target:call("get_itemID") or 0
+            if gun_id == 0 or seen[id] or spec:call("get_isDummy") or not specs:call("findPrefab", id) then return end
+            seen[id] = true
+            parts[gun_id] = parts[gun_id] or {}
+            table.insert(parts[gun_id], { id = id, name = display_name(id, spec:call("get_basic")) })
+        end)
+    end)
+    return parts
+end
+
+local function has_part(work, id)
+    local found = false
+    each(work:call("get_customPartsWork"), function(p) found = found or p:call("get_itemID") == id end)
+    return found
+end
+
+local function read_parts(work)
+    if not player.parts then player.parts = guarded("attachment list", build_parts) or {} end
+    local parts = {}
+    for _, p in ipairs(player.parts[work:call("get_itemID")] or {}) do
+        parts[#parts + 1] = { id = p.id, name = p.name, attached = has_part(work, p.id) }
+    end
+    return parts
+end
+
 local function read_upgrades(item, work)
     local spec = item:call("get_spec")
     local weapon = spec and spec:call("get_weapon")
@@ -382,8 +475,18 @@ local function read_upgrades(item, work)
             }
         end
     end
-    if #stats == 0 then return nil end
-    return { name = display_name(work:call("get_itemID"), spec:call("get_basic")), work = work, stats = stats }
+    local parts = read_parts(work)
+    return {
+        name = display_name(work:call("get_itemID"), spec:call("get_basic")),
+        work = work, stats = stats, parts = parts,
+    }
+end
+
+local function clamp_magazine(work)
+    local capacity = work:call("getMaxIncludeStackSize")
+    if capacity > 0 and work:call("get_includeStackSize") > capacity then
+        work:call("set_includeStackSize", capacity)
+    end
 end
 
 -- pick(stat) returns the wanted level for each stat, or nil to leave it alone.
@@ -406,11 +509,32 @@ local function set_upgrades(work, pick)
     end
     if not changed then return end
     item:call("makeCustomParameter") -- what the shop calls: recalculates and applies
-    local capacity = work:call("getMaxIncludeStackSize")
-    if capacity > 0 and work:call("get_includeStackSize") > capacity then
-        work:call("set_includeStackSize", capacity)
-    end
+    clamp_magazine(work)
     last_message = "Upgrades changed: " .. gun.name
+end
+
+-- The game has separate copies of the same gun for each mode, all with the same name.
+-- Keyed by item code (app.ObjectNames ri####). Anything not listed is a story weapon.
+local WEAPON_MODES = {
+    ri3112 = "Chris", ri3113 = "Chris", ri3114 = "Chris", ri3117 = "Chris",
+    ri3135 = "Shadows of Rose", ri3147 = "Shadows of Rose",
+}
+for _, n in ipairs({ 3081, 3082, 3083, 3084, 3085, 3086, 3087, 3093, 3094, 3128, 3129, 3130, 3133, 3134,
+                     3136, 3138, 3139, 3140, 3141, 3142, 3143, 3146, 3150, 3151 }) do
+    WEAPON_MODES["ri" .. n] = "Mercenaries"
+end
+local UNUSED_WEAPONS = { ri3037 = true } -- leftover W870 TAC, the story one is ri3021
+
+local function label_weapons(weapons)
+    local labels, count = {}, {}
+    for i, w in ipairs(weapons) do
+        labels[i] = w.mode and (w.name .. " (" .. w.mode .. ")") or w.name
+        count[labels[i]] = (count[labels[i]] or 0) + 1
+    end
+    for i, w in ipairs(weapons) do
+        if count[labels[i]] > 1 then labels[i] = labels[i] .. " [" .. item_name(w.id) .. "]" end
+    end
+    return { list = weapons, labels = labels }
 end
 
 -- Lists the weapons the running game knows about, with its own localized names.
@@ -431,8 +555,11 @@ local function build_weapons()
             if not basic or not weapon or basic:call("get_maxStackSize") > 1 then return end
             if not specs:call("findPrefab", id) then return end
             seen[id] = true
+            local code, name = item_name(id), display_name(id, basic)
+            -- The game names cut items "<COLOR FF0000>#Rejected#</COLOR> ...".
+            if UNUSED_WEAPONS[code] or name:find("#Rejected#", 1, true) then return end
 
-            local entry = { id = id, ammo_id = 0, ammo_count = 0 }
+            local entry = { id = id, name = name, mode = WEAPON_MODES[code], ammo_id = 0, ammo_count = 0 }
             if weapon:call("get_IsGunSpec") then
                 local includable = weapon:call("get_includableItems")
                 if includable and includable:call("get_Count") > 0 then
@@ -441,7 +568,6 @@ local function build_weapons()
                     entry.ammo_count = ammo:call("get_maxIncludeStackSize")
                 end
             end
-            entry.name = display_name(id, basic)
             weapons[#weapons + 1] = entry
         end)
     end)
@@ -451,12 +577,11 @@ local function build_weapons()
         if a.name ~= b.name then return a.name < b.name end
         return a.id < b.id
     end)
-    local labels, count = {}, {}
-    for _, w in ipairs(weapons) do count[w.name] = (count[w.name] or 0) + 1 end
-    for i, w in ipairs(weapons) do
-        labels[i] = count[w.name] > 1 and (w.name .. " [" .. item_name(w.id) .. "]") or w.name
+    local story = {}
+    for _, w in ipairs(weapons) do
+        if not w.mode then story[#story + 1] = w end
     end
-    return { list = weapons, labels = labels }
+    return { story = label_weapons(story), all = label_weapons(weapons) }
 end
 
 local function add_weapon(weapon, deadline)
@@ -488,6 +613,265 @@ local function add_weapon(weapon, deadline)
         or ("Could not add " .. weapon.name .. " (inventory full?)")
 end
 
+-- Same steps as app.GUIShopBuy.onEquipDecideDialog: the part stays in the inventory as
+-- a hidden item, and the gun gets a CustomPartsWork that refers to it.
+local function attach_part(work, part, deadline, added)
+    if not player or not player.inventory then return end
+    local inventory = player.inventory
+    local gun = inventory:call("findItemCore", work, false)
+    if not gun then
+        last_message = "That gun is no longer in the inventory"
+        return
+    end
+    if has_part(work, part.id) then return end
+
+    local item
+    each(inventory:call("findItems", part.id, true, false), function(i) item = item or i end)
+    local item_work = item and item:call("get_work")
+    if not item_work then
+        deadline = deadline or os.clock() + 5
+        if os.clock() > deadline then
+            last_message = "Could not add " .. part.name .. " (inventory full?)"
+            return
+        end
+        if not added then
+            local prefab = sdk.get_managed_singleton("app.ItemSpecification"):call("findPrefab", part.id)
+            if prefab:call("get_Ready") then
+                sdk.get_managed_singleton("app.InventoryManager"):call("createAndAddItem", part.id, 1, 0, 0)
+                added = true
+            else
+                prefab:call("set_Standby", true)
+            end
+        end
+        queue(function() attach_part(work, part, deadline, added) end)
+        return
+    end
+
+    local parts_work = sdk.create_instance("app.ItemCore.InstanceWork.CustomPartsWork"):add_ref()
+    parts_work:call("set_itemID", part.id)
+    parts_work:call("set_isActive", true)
+    item_work:call("set_isHidden", true)
+    work:call("get_customPartsWork"):call("Add", parts_work)
+    gun:call("makeCustomParameter")
+    gun:call("onAttachment", item)
+    last_message = "Attached " .. part.name
+end
+
+-- The game never removes parts, but it rebuilds the model and stats from the parts list
+-- every time, so taking the part off the list and rebuilding is enough.
+local function detach_part(work, part)
+    if not player or not player.inventory then return end
+    local inventory = player.inventory
+    local gun = inventory:call("findItemCore", work, false)
+    if not gun then
+        last_message = "That gun is no longer in the inventory"
+        return
+    end
+    -- DLC parts are separate objects that the gun keeps using.
+    if gun:call("get_isAttachmentSpecialItem") and gun:call("get_specialAttachmentItemId") == part.id then
+        last_message = part.name .. " cannot be removed"
+        return
+    end
+
+    local parts, removed = work:call("get_customPartsWork"), false
+    for i = parts:call("get_Count") - 1, 0, -1 do
+        if parts:call("get_Item", i):call("get_itemID") == part.id then
+            parts:call("RemoveAt", i)
+            removed = true
+        end
+    end
+    if not removed then return end
+    gun:call("makeCustomParameter")
+    clamp_magazine(work)
+
+    local hidden = {}
+    each(inventory:call("findItems", part.id, true, false), function(item)
+        local item_work = item:call("get_work")
+        if item_work and item_work:call("get_isHidden") then hidden[#hidden + 1] = item_work end
+    end)
+    for _, item_work in ipairs(hidden) do inventory:call("removeItem", item_work, true) end
+    last_message = "Removed " .. part.name
+end
+
+-- Opening game menus from anywhere. Both follow the game's own callers: pause, open,
+-- then release the pause once the menu reports that it is done.
+local OPERATION_FINISHED = 2238269272 -- app.OperationResultBase operation "Finished"
+local SHOP_GUI = 4030750821           -- app.GUIName.ShopHash
+local DEFAULT_SHOP = 3294197828       -- what OpenShopMenuAction uses when none is active
+
+local function static_value(type_name, field)
+    return sdk.find_type_definition(type_name):get_field(field):get_data(nil)
+end
+
+local function set_pause(on)
+    local service, pause = sdk.find_type_definition("app.GlobalService"), static_value("app.PauseType", "InGamePartialNoMenu")
+    if on then
+        service:get_method("requestPause"):call(nil, pause, true)
+    else
+        service:get_method("requestReleasePause"):call(nil, pause)
+    end
+end
+
+-- open() returns a function that tells whether the menu is still up.
+local function open_game_menu(name, open)
+    if not player or not player.inventory then
+        last_message = "Load a save first"
+        return
+    end
+    if open_menu or in_shop() or sdk.find_type_definition("app.PauseProxy"):get_method("get_isPause"):call(nil) then
+        last_message = "Close the game's current menu first"
+        return
+    end
+    set_pause(true)
+    local ok, is_open = pcall(open)
+    if not ok then
+        set_pause(false)
+        error(is_open, 0)
+    end
+    open_menu = { name = name, is_open = is_open }
+    last_message = "Opened the " .. name .. " menu. Close this window to use it."
+end
+
+local function update_open_menu()
+    if not open_menu then return end
+    local ok, still_open = pcall(open_menu.is_open)
+    if ok and still_open then return end
+    open_menu = nil
+    set_pause(false)
+    if not ok then error(still_open, 0) end
+end
+
+-- app.OpenShopMenuAction
+local function open_shop()
+    open_game_menu("shop", function()
+        local assortment = sdk.get_managed_singleton("app.ShopAssortmentManager")
+        if assortment:call("get_shopAssortment") == 0 then assortment:call("activateShop", DEFAULT_SHOP) end
+        local handle = sdk.get_managed_singleton("app.GUIManager"):call("createGUI", SHOP_GUI, false):add_ref()
+        local result = sdk.create_instance("app.GUIShop.OperationResult"):add_ref()
+        handle:call("get_driver"):call("get_order")
+            :call("openShop", static_value("app.GUIShopMode", "Menu"), 0, true, result)
+        return function()
+            return result:call("get_operation") ~= OPERATION_FINISHED and handle:call("isValid")
+        end
+    end)
+end
+
+-- app.InteractManualSave
+local function open_typewriter()
+    local flow = sdk.get_managed_singleton("app.SaveLoadFlowManager")
+    if flow:call("get_isExecute") then
+        last_message = "The game is already saving or loading"
+        return
+    end
+    open_game_menu("save", function()
+        flow:call("requestSlotSaveData")
+        return function() return flow:call("get_isExecute") end
+    end)
+end
+
+-- WeaponGunCore.get_isPlayerEquip is no use here: it is true for every gun the player owns.
+local function in_hand(item)
+    local equip = player.container:call("get_equipController")
+    for _, hand in ipairs({ "get_equipWeaponRight", "get_equipWeaponLeft" }) do
+        local weapon = equip and equip:call(hand)
+        if weapon and weapon:get_address() == item:get_address() then return true end
+    end
+    return false
+end
+
+-- app.GUIInventory.onContextDiscard
+local function discard_item(work, name)
+    if not player or not player.inventory then return end
+    local item = player.inventory:call("findItemCore", work, false)
+    if not item then return end
+    if in_hand(item) then
+        last_message = "Put " .. name .. " away first"
+        return
+    end
+    player.inventory:call("removeItem", work, true)
+    last_message = "Discarded " .. name
+end
+
+-- The Duke's permanent upgrades. IDs are the app.StatusUp hashes.
+local BOOSTS = {
+    { "Max health 1",     3522779904 },
+    { "Max health 2",     3721463955 },
+    { "Max health 3",     3133428765 },
+    { "Guard strength 1", 1003293312 },
+    { "Guard strength 2", 1008347626 },
+    { "Move speed",       4216644824 },
+}
+local BAGGAGE, MAX_BAGGAGE = 269218988, 3 -- ri5067 "Extra Baggage"
+
+local function buy_boost(boost)
+    if not player or not player.order then return end
+    -- Applying move speed twice would add its bonus twice.
+    if not player.status:call("isApplyCustomize", boost[2]) then
+        player.order:call("customLevelUp", boost[2])
+    end
+    last_message = player.status:call("isApplyCustomize", boost[2]) and (boost[1] .. " unlocked")
+        or (boost[1] .. " is not available for this character")
+end
+
+local EMPTY_ID = 2180083513 -- hash of an empty name; recipes that need no unlock use this or 0
+
+local function add_all_recipes()
+    if not player then return end
+    local files = sdk.get_managed_singleton("app.FileManager")
+    local specs = sdk.get_managed_singleton("app.ItemSpecification")
+    local found, added = 0, 0
+    each_recipe(function(recipe)
+        local id = recipe:call("get_keyItemID")
+        if id == 0 or id == EMPTY_ID or not specs:call("findPrefab", recipe:call("get_itemID")) then return end
+        found = found + 1
+        if not files:call("hasRecipe", id) then
+            files:call("addRecipe", id)
+            if files:call("hasRecipe", id) then added = added + 1 end
+        end
+    end)
+    last_message = found == 0 and "No recipes found here"
+        or added == 0 and "You already have every recipe"
+        or ("Added " .. added .. " recipes")
+end
+
+local function baggage_count()
+    return player.inventory:call("getTotalStackSize", BAGGAGE, true, false)
+end
+
+local function buy_baggage(deadline)
+    if not player or not player.inventory then return end
+    local before = baggage_count()
+    if before >= MAX_BAGGAGE then
+        last_message = "The inventory is already at its largest"
+        return
+    end
+    local prefab = sdk.get_managed_singleton("app.ItemSpecification"):call("findPrefab", BAGGAGE)
+    if not prefab then
+        last_message = "Extra Baggage is not available here"
+        return
+    end
+    if not prefab:call("get_Ready") then
+        deadline = deadline or os.clock() + 5
+        if os.clock() > deadline then
+            last_message = "Extra Baggage did not load in time"
+            return
+        end
+        prefab:call("set_Standby", true)
+        queue(function() buy_baggage(deadline) end)
+        return
+    end
+    local function level() return player.inventory:call("get_extendLevel"):call("get_value") end
+    local old_level = level()
+    sdk.get_managed_singleton("app.InventoryManager"):call("createAndAddItem", BAGGAGE, 1, 0, 0)
+    if baggage_count() <= before then
+        last_message = "Could not add Extra Baggage"
+        return
+    end
+    -- The game recounts the bags on load; until then the item's own hook has to grow the case.
+    if level() == old_level then player.inventory:call("addExtendLevel") end
+    last_message = "Inventory space increased"
+end
+
 local function refresh_view()
     local v = { items = {}, guns = {} }
     if player then
@@ -495,15 +879,24 @@ local function refresh_view()
         v.weapons = player.weapons
         v.health = player.damage:call("get_health")
         v.max_health = player.damage:call("get_maxHealth")
+        if player.order and player.status then
+            v.boosts = {}
+            for i, boost in ipairs(BOOSTS) do
+                v.boosts[i] = player.status:call("isApplyCustomize", boost[2])
+            end
+        end
         if player.inventory then
+            v.baggage = baggage_count()
             v.money = player.inventory:call("get_money")
             each(player.inventory:call("get_items"), function(item)
                 local work = item:call("get_work")
                 if work and not work:call("get_isHidden") then
                     v.guns[#v.guns + 1] = read_upgrades(item, work)
+                    local id, spec = work:call("get_itemID"), item:call("get_spec")
+                    local basic = spec and spec:call("get_basic")
                     v.items[#v.items + 1] = {
                         work = work,
-                        name = item_name(work:call("get_itemID")),
+                        name = basic and display_name(id, basic) or item_name(id),
                         stack = work:call("get_stackSize"),
                         key = work:call("get_itemCategoryHash") == KEY_ITEM_CATEGORY,
                     }
@@ -542,6 +935,7 @@ end
 re.on_pre_application_entry("UpdateBehavior", function()
     guarded("player", resolve_player)
     guarded("speed", apply_speeds)
+    guarded("open menu", update_open_menu)
 
     local now = os.clock()
     if now >= next_slow_tick then
@@ -560,6 +954,7 @@ end)
 
 re.on_script_reset(function()
     pcall(unfreeze_all)
+    if open_menu then pcall(set_pause, false) end
     if speed_applied and player then try_call(player.order, "setMoveSpeedRate", 1.0) end
     if game_speed_applied then
         pcall(function() current_scene():call("set_TimeScale", 1.0) end)
@@ -626,7 +1021,7 @@ end)
 
 ---------------------------------------------------------------- UI
 local spawn_index, spawn_count = 1, 10
-local weapon_index = 1
+local weapon_index, all_modes = 1, false
 
 local function checkbox(label, key, tip)
     local changed, v = imgui.checkbox(label, cfg[key])
@@ -658,10 +1053,27 @@ local function draw_player()
     if imgui.button("Load position") then queue(load_position) end
     slider("Move speed", "move_speed", 0.5, 4.0)
     slider("Game speed", "game_speed", 0.1, 3.0)
+    if view.boosts and imgui.tree_node("Duke's upgrades") then
+        for i, boost in ipairs(BOOSTS) do
+            if view.boosts[i] then
+                imgui.text(boost[1] .. ": unlocked")
+            elseif imgui.button("Unlock " .. boost[1]) then
+                queue(function() buy_boost(boost) end)
+            end
+        end
+        local bags = view.baggage or 0
+        imgui.text("Extra Baggage: " .. bags .. " of " .. MAX_BAGGAGE)
+        if bags < MAX_BAGGAGE and imgui.button("Add inventory space") then
+            queue(function() buy_baggage() end)
+        end
+        imgui.tree_pop()
+    end
 end
 
 local function draw_combat()
     checkbox("No reload (magazine never empties)", "infinite_mag")
+    checkbox("Craft without materials", "free_craft",
+        "Craft any recipe you own. Materials show as 99 in the craft menu and are not used up.")
     checkbox("Unlimited items and reserve ammo", "infinite_items",
         "Ammo, meds, throwables and crafting materials are not used up. Key items still are.")
     checkbox("No recoil", "no_recoil", "The view no longer kicks. The gun itself still animates.")
@@ -673,6 +1085,11 @@ local function draw_combat()
 end
 
 local function draw_inventory()
+    if imgui.button("Open typewriter (save)") then queue(open_typewriter) end
+    imgui.same_line()
+    if imgui.button("Open the Duke's shop") then queue(open_shop) end
+    if imgui.button("Add all crafting recipes") then queue(add_all_recipes) end
+
     imgui.text("Lei: " .. tostring(view.money or "-"))
     amount_buttons("lei", { 1000, 10000, 100000 }, function(n)
         if player and player.inventory then player.inventory:call("addMoney", n) end
@@ -699,19 +1116,22 @@ local function draw_inventory()
     end
 
     if view.weapons then
-        if not view.weapons.list[weapon_index] then weapon_index = 1 end
-        changed, v = imgui.combo("Weapon", weapon_index, view.weapons.labels)
+        changed, v = imgui.checkbox("Show weapons from other modes", all_modes)
+        if changed then all_modes, weapon_index = v, 1 end
+        local weapons = all_modes and view.weapons.all or view.weapons.story
+        if not weapons.list[weapon_index] then weapon_index = 1 end
+        changed, v = imgui.combo("Weapon", weapon_index, weapons.labels)
         if changed then weapon_index = v end
         if imgui.button("Add weapon") then
-            local weapon = view.weapons.list[weapon_index]
-            queue(function() add_weapon(weapon) end)
+            local weapon = weapons.list[weapon_index]
+            if weapon then queue(function() add_weapon(weapon) end) end
         end
     else
         imgui.text("Weapon list not available yet.")
     end
 
     if imgui.tree_node("Weapon upgrades") then
-        if #view.guns == 0 then imgui.text("No upgradable guns in the inventory.") end
+        if #view.guns == 0 then imgui.text("No guns in the inventory.") end
         for i, gun in ipairs(view.guns) do
             if imgui.tree_node(gun.name .. "##gun" .. i) then
                 for _, stat in ipairs(gun.stats) do
@@ -728,12 +1148,25 @@ local function draw_inventory()
                     end
                     imgui.text(string.format("%s: %d / %d", stat.name, stat.level, stat.max))
                 end
-                if imgui.button("Max all##gun" .. i) then
-                    queue(function() set_upgrades(gun.work, function(s) return s.max end) end)
+                if #gun.stats > 0 then
+                    if imgui.button("Max all##gun" .. i) then
+                        queue(function() set_upgrades(gun.work, function(s) return s.max end) end)
+                    end
+                    imgui.same_line()
+                    if imgui.button("Stock##gun" .. i) then
+                        queue(function() set_upgrades(gun.work, function() return 0 end) end)
+                    end
+                elseif #gun.parts == 0 then
+                    imgui.text("The game has no upgrades or attachments for this gun.")
                 end
-                imgui.same_line()
-                if imgui.button("Stock##gun" .. i) then
-                    queue(function() set_upgrades(gun.work, function() return 0 end) end)
+                for _, part in ipairs(gun.parts) do
+                    if part.attached then
+                        if imgui.button("Remove " .. part.name .. "##gun" .. i) then
+                            queue(function() detach_part(gun.work, part) end)
+                        end
+                    elseif imgui.button("Attach " .. part.name .. "##gun" .. i) then
+                        queue(function() attach_part(gun.work, part) end)
+                    end
                 end
                 imgui.tree_pop()
             end
@@ -741,11 +1174,15 @@ local function draw_inventory()
         imgui.tree_pop()
     end
 
-    if imgui.tree_node("Edit stacks") then
+    if imgui.tree_node("Edit stacks and discard") then
         for i, item in ipairs(view.items) do
             if item.key then
                 imgui.text(item.name .. " (key item)")
             else
+                if imgui.button("Discard##item" .. i) then
+                    queue(function() discard_item(item.work, item.name) end)
+                end
+                imgui.same_line()
                 local edited, n = imgui.drag_int(item.name .. "##item" .. i, item.stack, 1, 1, 999)
                 if edited and n >= 1 then
                     item.stack = n

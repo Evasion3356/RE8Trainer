@@ -16,7 +16,7 @@ Settings are saved in `reframework/data/re8_trainer.json`.
 |---|---|
 | Player | God mode, ignore hits, heal, save/load position, move speed, game speed |
 | Combat | No reload, unlimited items and reserve ammo, no recoil, no spread, one-hit kills, damage multiplier, freeze enemies |
-| Inventory | Add Lei, CP, items and weapons, change weapon upgrades, edit stacks |
+| Inventory | Add Lei, CP, items and weapons, change weapon upgrades, add or remove attachments, edit stacks, craft without materials, add all crafting recipes, unlock the Duke's permanent boosts and extra inventory space, discard items, open the save menu and the Duke's shop anywhere |
 | Hotkeys | Rebind or disable the hotkeys |
 | Status | Which hooks attached, and the last error |
 
@@ -25,6 +25,7 @@ Default hotkeys, on the numpad: **1** god mode, **2** no reload, **3** unlimited
 ## Good to know
 
 - **Back up your save.** Lei, CP, items, weapons and upgrades become permanent once the game saves. CP is shared by all saves.
+- Save from the menu only in calm moments, not in boss fights or scripted scenes: the save may load you back into a bad spot.
 - One-hit kills can break boss fights that expect to go through phases.
 - Loading a position from another area can drop you out of the world.
 - God mode does not stop scripted deaths, and unlimited items does not cover key items.

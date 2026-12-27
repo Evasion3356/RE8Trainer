@@ -41,13 +41,24 @@ After a game update, dump again and run the tests with `--sdk`. Method names tha
 
 - **Upgrades** (`InstanceWork.makeCustomParameter`): `CustomParameterWorks[i]` pairs with `CustomCostUnits[i]`. Index 0 is power, 1 burst speed (rate of fire), 2 charge speed (reload), 3 magazine size. Level 0 is stock, level N uses unit N-1, so the maximum is the number of units. `ItemCore.makeCustomParameter` applies a change.
 - **Recoil and spread:** `PlayerGun*.shoot` reads `RecoilXAngle` / `RecoilYAngle` from the gun's `GunSpec`, and calls the weapon's `shoot`, where `createBullet` reads `Radius` and `setupDiffusion` reads `DiffusionRadius`. They are read as fields, not through getters, so hooking getters does nothing. Specs are shared by all guns of a model, so they are changed only during the call.
+- **Item IDs** are hashes of `ri####` codes (`app.ObjectNames.ri*`), not the `it##_###` names, which are models. Each mode has its own copy of a gun under the same display name (W870 TAC: `ri3021` story, `ri3085` Mercenaries, `ri3037` unused). The script's `WEAPON_MODES` table maps them, from the item and shop tables in the game's paks.
+- **Duke's upgrades:** the Kitchen boosts are `app.StatusUp` hashes: `PlayerOrder.customLevelUp(hash)`, checked with `PlayerStatus.isApplyCustomize(hash)`, saved in `PlayerInfo_SaveSection`. Inventory space is the hidden item ri5067 (max 3): the game recounts it on load, and `Inventory.addExtendLevel` grows the case at once. Unconfirmed in play.
+- **Guns without upgrades:** the story Dragoon (ri3125), USM-AI and GM 79 have 0 levels in every stat in the game's tables. The list shows them with a note.
+- **Silent failures:** `obj:call()` on a method the type lacks returns nil without an error, so check the element type of every list in the dump.
+- **Crafting:** `getItemCompoundList` returns `ItemCompoundData` files; recipes are in their `get_units`. Owning one means `FileManager.hasRecipe(keyItemID)`; `addRecipe` unlocks it and is saved. `GUIInventoryCraft` checks materials with `Inventory.getTotalStackSize` and ignores what `reduceItem` returns, so faking the count inside the menu's own functions is enough. `hasEmpty` (free slot) and recipe ownership stay real. Unconfirmed in play.
+- **Weapon in hand:** `EquipController.get_equipWeaponRight` / `Left`. `WeaponGunCore.get_isPlayerEquip` is true for every gun the player owns, drawn or not.
+- **Opening menus:** the shop follows `OpenShopMenuAction`, the save menu `InteractManualSave`. Both pause with `PauseType.InGamePartialNoMenu` and must release it when done. `ItemBox` has no menu; it only holds inventory during character swaps.
+- **Crosshair:** animated by state through `GUIReticleOrder` (`setFiring`, `setHolding`, `setRoughHolding`), independent of the gun's spread values.
+- **Attachments** (`GUIShopBuy.onEquipDecideDialog`): the part's inventory item is hidden, a `CustomPartsWork` is added to the gun's `CustomPartsWorks`, then `makeCustomParameter` and `onAttachment` run. The gun looks the part up in the inventory, so the hidden item must stay.
 - **Player classes:** Ethan uses `PlayerGun`; other characters have `Pl1001`, `Pl2001`, `Pl3000`, `Pl4000` and `Pl6000` variants. All updaters derive from `PlayerUpdaterBase`.
 
 ## Not verified yet
 
 Hooks are confirmed to attach in the real game, but the features have only been tested against the mock. Least certain: move speed, freeze enemies, adding items and weapons. Update this section as they are confirmed in play.
 
-Weapon attachments (`CustomPartsWorks`) are not supported.
+Known wrong: the `SPAWNABLE` IDs behind "Add item" are hashes of `it` names, and none of them are in the game's item tables.
+
+The shop, save menu and discard buttons are unconfirmed in play. Attaching and removing weapon parts is unconfirmed in play. The game never removes parts; `detach_part` relies on `applyCustomMesh` and `makeCustomParameter` rebuilding everything from `CustomPartsWorks`.
 
 ## Releasing
 

@@ -207,5 +207,15 @@ READY=false click("Add item") eq(#sizes,0,"item waits for its prefab") READY=tru
 eq(table.concat(sizes,","),"4,4,2","item added in full stacks") eq(have,10,"whole amount added")
 room=15 click("Add item") eq(have,15,"stops when the inventory is full")
 specs.findPrefab=function() end sizes={} click("Add item") eq(#sizes,0,"item missing in this mode not added")
-im.createAndAddItem,inv.m.getTotalStackSize,specs.findPrefab=add,total,find end
+specs.findPrefab=find sizes={} have=0 local w={} local mk=sdk.create_instance
+sdk.create_instance=function(t) local o=obj("w",{set_itemID=function(v) w.id=v end,set_stackSize=function(v) w.n=v end,set_isHidden=function(v) w.hidden=v end}) o.add_ref=function() return o end return o end
+specs.findItemSpec.m.categoryOf=obj("cat",{get_hash=7}) specs.findItemSpec.m.isHidable=function(c) return c==7 end
+inv.m.addItem=function(_,safe,slot,merge) assert(w.hidden and safe==false and slot==true and merge==true) have=have+w.n end
+click("Add item") eq(have,10,"material added without a free slot") eq(#sizes,0,"slot-checking call not used for materials")
+sdk.create_instance=mk specs.findItemSpec=nil im.createAndAddItem,inv.m.getTotalStackSize=add,total
+local id,hidden=gwork.m.get_itemID,gwork.m.get_isHidden local seen,text,button=0,imgui.text,imgui.button
+imgui.button=function(l) if l:find("^Discard##item") then seen=seen+1 end return button(l) end
+local function shown(i,h) gwork.m.get_itemID,gwork.m.get_isHidden=i,h tick() ui() tick() seen=0 ui() return seen end
+local visible=shown(id,false) eq(shown(1166469749,true),visible,"hidden materials listed in stacks") eq(shown(987654,true),visible-1,"other hidden items not listed")
+gwork.m.get_itemID,gwork.m.get_isHidden,imgui.button=id,hidden,button tick() ui() end
 cbs.on_script_reset() eq(ERR,nil,"no errors logged")

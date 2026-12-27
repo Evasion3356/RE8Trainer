@@ -77,6 +77,14 @@ local SPAWNABLE = {
     { "Chem fluid",         526649991 }, -- ri4003
     { "Gunpowder",          3461208890 }, -- ri4004
 }
+-- Crafting materials are hidden items: they are kept outside the case.
+local MATERIALS = {
+    [1166469749] = true, -- ri4000
+    [1394398957] = true, -- ri4001
+    [3397831806] = true, -- ri4002
+    [526649991] = true, -- ri4003
+    [3461208890] = true, -- ri4004
+}
 local spawn_labels = {}
 for i, e in ipairs(SPAWNABLE) do spawn_labels[i] = e[1] end
 
@@ -617,6 +625,23 @@ local function add_weapon(weapon, deadline)
         or ("Could not add " .. weapon.name .. " (inventory full?)")
 end
 
+-- createAndAddItem wants a free slot even for things the game keeps outside the case,
+-- such as materials. Those must be marked hidden first, as compoundImplement does.
+-- The item's prefab must be ready.
+local function create_item(id, count)
+    local spec = sdk.get_managed_singleton("app.ItemSpecification"):call("findItemSpec", id)
+    local category = spec and spec:call("categoryOf")
+    if category and spec:call("isHidable", category:call("get_hash")) then
+        local work = sdk.create_instance("app.ItemCore.InstanceWork"):add_ref()
+        work:call("set_itemID", id)
+        work:call("set_stackSize", count)
+        work:call("set_isHidden", true)
+        player.inventory:call("addItem", work, false, true, true)
+    else
+        sdk.get_managed_singleton("app.InventoryManager"):call("createAndAddItem", id, count, 0, 0)
+    end
+end
+
 -- Same steps as app.GUIShopBuy.onEquipDecideDialog: the part stays in the inventory as
 -- a hidden item, and the gun gets a CustomPartsWork that refers to it.
 local function attach_part(work, part, deadline, added)
@@ -641,7 +666,7 @@ local function attach_part(work, part, deadline, added)
         if not added then
             local prefab = sdk.get_managed_singleton("app.ItemSpecification"):call("findPrefab", part.id)
             if prefab:call("get_Ready") then
-                sdk.get_managed_singleton("app.InventoryManager"):call("createAndAddItem", part.id, 1, 0, 0)
+                create_item(part.id, 1)
                 added = true
             else
                 prefab:call("set_Standby", true)
@@ -841,15 +866,14 @@ local function add_item(name, id, count, deadline)
     local start = total()
     local stack, have = math.max(basic:call("get_maxStackSize"), 1), start
     while have - start < count do
-        sdk.get_managed_singleton("app.InventoryManager")
-            :call("createAndAddItem", id, math.min(stack, count - (have - start)), 0, 0)
+        create_item(id, math.min(stack, count - (have - start)))
         local now = total()
         if now <= have then break end
         have = now
     end
     local added = have - start
     last_message = added >= count and ("Added " .. added .. "x " .. name)
-        or ("Added " .. added .. " of " .. count .. "x " .. name .. " (no more room)")
+        or ("Added " .. added .. " of " .. count .. "x " .. name .. " (the game accepted no more)")
 end
 
 local EMPTY_ID = 2180083513 -- hash of an empty name; recipes that need no unlock use this or 0
@@ -901,7 +925,7 @@ local function buy_baggage(deadline)
     end
     local function level() return player.inventory:call("get_extendLevel"):call("get_value") end
     local old_level = level()
-    sdk.get_managed_singleton("app.InventoryManager"):call("createAndAddItem", BAGGAGE, 1, 0, 0)
+    create_item(BAGGAGE, 1)
     if baggage_count() <= before then
         last_message = "Could not add Extra Baggage"
         return
@@ -929,7 +953,7 @@ local function refresh_view()
             v.money = player.inventory:call("get_money")
             each(player.inventory:call("get_items"), function(item)
                 local work = item:call("get_work")
-                if work and not work:call("get_isHidden") then
+                if work and (not work:call("get_isHidden") or MATERIALS[work:call("get_itemID")]) then
                     v.guns[#v.guns + 1] = read_upgrades(item, work)
                     local id, spec = work:call("get_itemID"), item:call("get_spec")
                     local basic = spec and spec:call("get_basic")

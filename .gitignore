@@ -1,0 +1,7 @@
+# Local Claude Code settings (machine-specific)
+.claude/
+__pycache__/
+# SDK dumps and caches from tools/re8sdk.py (game data, do not commit)
+/build/
+/RE8Trainer.zip
+/RE8Trainer-*.zip

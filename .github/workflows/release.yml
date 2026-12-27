@@ -1,0 +1,132 @@
+# Builds the release zip, publishes it as a GitHub release and uploads it to
+# Nexus Mods.
+#
+# Runs when a version tag (e.g. 1.0.0) is pushed, or by hand from the Actions
+# tab ("Run workflow") for a tag that already exists. Steps: run the tests, build
+# the zip with make_release.py, take the release notes from the changelog section
+# matching the tag, create (or refresh) the GitHub release, then add the zip on
+# Nexus Mods as a new version of the mod's main file. A manual run only uploads to
+# Nexus when "nexus" is ticked, so re-running for an old tag doesn't upload twice.
+#
+# Nexus needs the NEXUS_API_KEY repository secret. NEXUS_MOD_ID is the mod's v3
+# API id, not the number in the mod page URL. NEXUS_FILE_ID is the existing main
+# file to add versions to, so the very first upload is done by hand on Nexus;
+# while either id is empty the Nexus step is skipped.
+#
+# Adapted from the release.yml vendored into the DMF mod repos.
+
+name: Release
+
+on:
+  push:
+    tags: ['[0-9]*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and release (e.g. 1.0.0)
+        required: true
+      nexus:
+        description: Also upload it to Nexus Mods as a new version
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  PROJECT: RE8Trainer
+  CHANGELOG: CHANGELOG.md
+  NEXUS_MOD_ID: ''
+  NEXUS_FILE_ID: ''
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Test
+        run: |
+          pip install lupa
+          python tests/run_tests.py
+
+      - name: Build release zip
+        shell: pwsh
+        run: |
+          python make_release.py
+          if ($LASTEXITCODE) { throw "make_release.py failed" }
+          $zip = "$env:PROJECT-$env:TAG.zip"
+          Move-Item "$env:PROJECT.zip" $zip -Force
+          "ZIP=$zip" >> $env:GITHUB_ENV
+
+      # Tag 1.0.0 matches "## 1.0.0 — <date>" or "## [1.0.0] - <date>" (a
+      # trailing ".0" may be left off the tag) in the changelog. Nexus keeps
+      # its changelog one line per entry, so its copy has each wrapped bullet
+      # joined back onto one line.
+      - name: Release notes from changelog
+        id: notes
+        shell: pwsh
+        run: |
+          $lines = @(Get-Content $env:CHANGELOG)
+          $pattern = '^## \[?' + [regex]::Escape($env:TAG) + '(\.0)*\]?(\s|$)'
+          $start = -1
+          for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match $pattern) { $start = $i; break } }
+          if ($start -lt 0) { throw "No '## $env:TAG' section in $env:CHANGELOG" }
+          $version = [regex]::Match($lines[$start], '^## \[?([0-9][^\]\s]*)').Groups[1].Value
+          $body = @(for ($i = $start + 1; $i -lt $lines.Count -and $lines[$i] -notmatch '^## '; $i++) { $lines[$i] })
+          (($body -join "`n").Trim()) | Set-Content notes.md -Encoding utf8
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+
+          $entries = [System.Collections.Generic.List[string]]::new()
+          foreach ($line in $body) {
+            $text = $line.Trim()
+            if (-not $text) { continue }
+            if ($entries.Count -eq 0 -or $text -match '^([-*] |#)') { $entries.Add($text) }
+            else { $entries[$entries.Count - 1] += " $text" }
+          }
+          $delimiter = "CHANGELOG_$([guid]::NewGuid().ToString('N'))"
+          "changelog<<$delimiter" >> $env:GITHUB_OUTPUT
+          $entries >> $env:GITHUB_OUTPUT
+          $delimiter >> $env:GITHUB_OUTPUT
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $title = "$env:PROJECT $env:RELEASE_VERSION"
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit $env:TAG --title $title --notes-file notes.md
+            gh release upload $env:TAG $env:ZIP --clobber
+          } else {
+            gh release create $env:TAG $env:ZIP --title $title --notes-file notes.md --verify-tag
+          }
+          if ($LASTEXITCODE) { throw "Publishing the release failed" }
+
+      # Pinned to a commit rather than a tag, since it is handed the API key.
+      - name: Upload to Nexus Mods
+        if: (github.event_name == 'push' || inputs.nexus) && env.NEXUS_MOD_ID != '' && env.NEXUS_FILE_ID != ''
+        uses: Nexus-Mods/upload-action@c96019556046053aa26044b44396cd38929daf23 # v1.0.0-beta.10
+        with:
+          api_key: ${{ secrets.NEXUS_API_KEY }}
+          mod_id: ${{ env.NEXUS_MOD_ID }}
+          file_id: ${{ env.NEXUS_FILE_ID }}
+          filename: ${{ env.ZIP }}
+          display_name: ${{ env.PROJECT }}
+          version: ${{ env.TAG }}
+          category: main
+          # false moves the previous version to "Old versions", where it stays
+          # downloadable; true archives it, which hides it from users.
+          archive_existing_version: false
+          update_mod_version: true
+          primary_mod_manager_download: true
+          changelog: ${{ steps.notes.outputs.changelog }}

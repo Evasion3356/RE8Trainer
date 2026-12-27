@@ -172,9 +172,12 @@ do local note,buttons="The game has no upgrades or attachments for this gun.",{}
 local perf=gitem.m.get_spec.m.get_weapon.m.get_performance local units,work_id=perf.m.get_customCostUnits,gwork.m.get_itemID
 local text,button=imgui.text,imgui.button
 imgui.text=function(t) text(t) if t==note then NOTE=true end end imgui.button=function(l) buttons[l]=true return button(l) end
-perf.m.get_customCostUnits=obj("none",{get_Count=0}) gwork.m.get_itemID=987654 NOTE=nil tick() ui() tick() buttons={} ui()
-eq(NOTE,true,"gun without upgrades listed with a note") eq(buttons["Max all##gun1"],nil,"no upgrade buttons on it")
-perf.m.get_customCostUnits=units gwork.m.get_itemID=work_id imgui.text,imgui.button=text,button end
+perf.m.get_customCostUnits=obj("none",{get_Count=0}) gwork.m.get_itemID=987654 NOTE=nil local gun_type=gitem.get_type_definition gitem.get_type_definition=function() return {is_a=function(_,t) return t=="app.WeaponGunCore" end} end tick() ui() tick() buttons={} ui()
+eq(NOTE,true,"gun without upgrades listed with a note")
+local real_gun=gitem.get_type_definition gitem.get_type_definition=function() return {is_a=function() return false end} end
+NOTE=nil tick() ui() tick() NOTE=nil ui() eq(NOTE,nil,"materials not listed as guns") gitem.get_type_definition=real_gun tick() ui() tick() buttons={} ui()
+ eq(buttons["Max all##gun1"],nil,"no upgrade buttons on it")
+perf.m.get_customCostUnits=units gwork.m.get_itemID=work_id imgui.text,imgui.button=text,button gitem.get_type_definition=gun_type end
 do local herb,med=501,502
 S["app.ItemSpecification"].m.getItemCompoundList=list{}
 local function count(id,have) return fire("getTotalStackSize",{0,inv.addr,id,1,0},function() return have end) end

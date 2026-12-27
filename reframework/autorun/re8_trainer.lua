@@ -488,6 +488,8 @@ local function read_upgrades(item, work)
         end
     end
     local parts = read_parts(work)
+    -- IsGunSpec is also true for crafting materials, so check what the item really is.
+    if #stats == 0 and #parts == 0 and not item:get_type_definition():is_a("app.WeaponGunCore") then return nil end
     return {
         name = display_name(work:call("get_itemID"), spec:call("get_basic")),
         work = work, stats = stats, parts = parts,

@@ -1,5 +1,5 @@
 # Builds the release zip, publishes it as a GitHub release and uploads it to
-# Nexus Mods.
+# Nexus Mods (https://www.nexusmods.com/residentevilvillage/mods/967).
 #
 # Runs when a version tag (e.g. 1.0.0) is pushed, or by hand from the Actions
 # tab ("Run workflow") for a tag that already exists. Steps: run the tests, build
@@ -9,9 +9,9 @@
 # Nexus when "nexus" is ticked, so re-running for an old tag doesn't upload twice.
 #
 # Nexus needs the NEXUS_API_KEY repository secret. NEXUS_MOD_ID is the mod's v3
-# API id, not the number in the mod page URL. NEXUS_FILE_ID is the existing main
-# file to add versions to, so the very first upload is done by hand on Nexus;
-# while either id is empty the Nexus step is skipped.
+# API id, not the number in the mod page URL. NEXUS_FILE_ID is the main file to
+# add versions to. A tag push skips Nexus when it already shows that version, so
+# tagging a version that was uploaded by hand (as 1.0.0 was) doesn't duplicate it.
 #
 # Adapted from the release.yml vendored into the DMF mod repos.
 
@@ -36,8 +36,10 @@ permissions:
 env:
   PROJECT: RE8Trainer
   CHANGELOG: CHANGELOG.md
-  NEXUS_MOD_ID: ''
-  NEXUS_FILE_ID: ''
+  NEXUS_GAME: residentevilvillage
+  NEXUS_PAGE_ID: '967'
+  NEXUS_MOD_ID: '15758235009991'
+  NEXUS_FILE_ID: '8729787'
 
 jobs:
   release:
@@ -112,9 +114,26 @@ jobs:
           }
           if ($LASTEXITCODE) { throw "Publishing the release failed" }
 
+      # Public GraphQL, no key needed. "1.0" and "1.0.0" count as the same.
+      - name: Decide Nexus upload
+        id: nexus
+        shell: pwsh
+        run: |
+          $upload = '${{ github.event_name }}' -eq 'push' -or '${{ inputs.nexus }}' -eq 'true'
+          if ('${{ github.event_name }}' -eq 'push') {
+            $body = @{ query = "{ legacyModsByDomain(ids:[{gameDomain:`"$env:NEXUS_GAME`",modId:$env:NEXUS_PAGE_ID}]) { nodes { version } } }" } | ConvertTo-Json
+            $live = (Invoke-RestMethod https://api.nexusmods.com/v2/graphql -Method Post -ContentType 'application/json' -Body $body).data.legacyModsByDomain.nodes[0].version
+            $norm = { param($v) ($v -replace '(\.0)+$', '') }
+            if ((& $norm $live) -eq (& $norm $env:TAG)) {
+              Write-Host "Nexus already shows version $live; skipping the upload."
+              $upload = $false
+            }
+          }
+          "upload=$($upload.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
       # Pinned to a commit rather than a tag, since it is handed the API key.
       - name: Upload to Nexus Mods
-        if: (github.event_name == 'push' || inputs.nexus) && env.NEXUS_MOD_ID != '' && env.NEXUS_FILE_ID != ''
+        if: steps.nexus.outputs.upload == 'true'
         uses: Nexus-Mods/upload-action@c96019556046053aa26044b44396cd38929daf23 # v1.0.0-beta.10
         with:
           api_key: ${{ secrets.NEXUS_API_KEY }}

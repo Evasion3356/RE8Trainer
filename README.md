@@ -1,6 +1,8 @@
-# RE8 Trainer
+# Resident Evil Village Trainer ESP and Aimbot
 
 A trainer for Resident Evil Village, running as a [REFramework](https://github.com/praydog/REFramework) script.
+
+**Requires REFramework**, which is not included in the download.
 
 ## Install
 
@@ -8,7 +10,7 @@ A trainer for Resident Evil Village, running as a [REFramework](https://github.c
 2. Extract the release zip into the game folder, so the script ends up at `reframework/autorun/re8_trainer.lua`.
 3. Start the game, load a save, press **Insert**. The trainer has its own window next to REFramework's.
 
-Closed the window? Open **Script Generated UI → RE8 Trainer** in REFramework and turn on "Show the trainer window". REFramework's stable release (1.5.9.1) shows a simpler version of the menu than newer builds do.
+Closed the window? Open **Script Generated UI → RE8 Trainer** in REFramework and turn on "Show the trainer window". Tested on REFramework [nightly 01481](https://github.com/praydog/REFramework-nightly/releases). The stable release (1.5.9.1) shows a simpler version of the menu.
 
 Settings are saved in `reframework/data/re8_trainer.json`.
 

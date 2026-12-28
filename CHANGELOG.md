@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.0.0 — Unreleased
+## 1.0.0 — 2026-12-27
 
-First version.
+First version. Requires [REFramework](https://github.com/praydog/REFramework), which is not included.
 
 - Player: god mode, ignore hits, heal, save and load position, move speed, game speed.
 - Combat: no reload, unlimited items and reserve ammo, no recoil, no spread, one-hit kills, damage multiplier, fire rate, freeze enemies.

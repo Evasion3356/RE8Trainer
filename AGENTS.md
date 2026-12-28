@@ -14,6 +14,7 @@ A single-file REFramework Lua script (Lua 5.4) that adds a trainer menu to Resid
 ├── tools/re8sdk.py                       ← type dump, disassembly and callers, read from re8.exe
 ├── deploy.py                             ← copies the script into the game folder
 ├── make_release.py                       ← builds RE8Trainer.zip
+├── nexus_description.bbcode              ← Nexus mod page text
 └── build/                                ← dumps and caches, ignored by git (game data)
 ```
 
@@ -75,7 +76,10 @@ The shop, save menu and discard buttons are unconfirmed in play. The fire rate, 
 
 ## Releasing
 
-1. Put the version and date in `CHANGELOG.md` (`## X.Y.Z — YYYY-MM-DD`, newest first).
+The public name, on Nexus and in the README, is "Resident Evil Village Trainer ESP and Aimbot". The repo, zip, script and menu keep the short name RE8Trainer / RE8 Trainer.
+
+1. Put the version and date in `CHANGELOG.md` (`## X.Y.Z — YYYY-MM-DD`, newest first). Keep `nexus_description.bbcode` (the Nexus page text) in step with the README.
 2. Commit, then push a tag named exactly the version (`git tag X.Y.Z && git push origin X.Y.Z`).
 3. `.github/workflows/release.yml` runs the tests, publishes a GitHub release with `RE8Trainer-X.Y.Z.zip` and the changelog section, then uploads to Nexus.
-4. The Nexus step is skipped until `NEXUS_MOD_ID` and `NEXUS_FILE_ID` are filled in. It also needs the `NEXUS_API_KEY` repo secret. The first Nexus upload is done by hand.
+
+Nexus page: https://www.nexusmods.com/residentevilvillage/mods/967 (game id 3669). Its ids are in the workflow. The Nexus step needs the `NEXUS_API_KEY` repo secret, and a tag push skips it when Nexus already shows that version. 1.0.0 was uploaded by hand. To redo a release, use "Run workflow" with the tag, and tick "nexus" only if it should upload again. The page text is not uploaded: paste `nexus_description.bbcode` in by hand when it changes.

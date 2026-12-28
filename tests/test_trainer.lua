@@ -162,15 +162,16 @@ do local flow=obj("flow",{get_isExecute=function() return SAVING end,requestSlot
 click("Open typewriter (save)") eq(SAVING,true,"save menu requested") eq(PAUSE,true,"game paused for the save menu") tick() eq(PAUSE,true,"stays paused while it is open")
 SAVING=false tick() eq(PAUSE,false,"unpaused after saving")
 FAIL=true click("Open typewriter (save)") eq(PAUSE,false,"unpaused when opening fails") assert(ERR:find("boom")) ERR=nil FAIL=false
-local op,valid=0,true local res=obj("res",{get_operation=function() return op end}) res.add_ref=function() return res end
+local op,valid=0,true local HIDES=0 local res=obj("res",{get_operation=function() return op end},{contentsID=0}) res.add_ref=function() return res end
 local mk=sdk.create_instance sdk.create_instance=function(t) return t=="app.GUIShop.OperationResult" and res or mk(t) end
-local h=obj("h",{isValid=function() return valid end,get_driver=obj("drv",{get_order=obj("ord",{openShop=function(m,c,e,r) SHOPARGS=table.concat({m,c,tostring(e)},",") assert(r==res) end})})}) h.add_ref=function() return h end
+local h=obj("h",{isValid=function() return valid end,get_driver=obj("drv",{get_order=obj("ord",{openShop=function(m,c,e,r) SHOPARGS=table.concat({m,c,tostring(e)},",") assert(r==res) end,hide=function(i,u,d,l) assert(i==false and u==true and d==true and l=="") HIDES=HIDES+1 op=2238269272 end})})}) h.add_ref=function() return h end
 S["app.GUIManager"]=obj("gm",{createGUI=function(id) GUI=id return h end}) S["app.ShopAssortmentManager"]=obj("sam",{get_shopAssortment=0,activateShop=function(id) ASSORT=id end})
-click("Open the Duke's shop") eq(GUI,4030750821,"shop GUI created") eq(SHOPARGS,"Menu,0,true","shop opened on its menu") eq(ASSORT,3294197828,"default stock when none is active") eq(PAUSE,true,"paused in shop")
+click("Open the Duke's shop") eq(GUI,4030750821,"shop GUI created") eq(SHOPARGS,"Menu,0,true","shop opened on its menu") eq(res:get_field("contentsID"),2315527539,"result starts as in the game") eq(ASSORT,3294197828,"default stock when none is active") eq(PAUSE,true,"paused in shop")
 set("Unlimited items and reserve ammo",true) eq(fire(R1,{0,inv.addr,work.addr,3},n),3,"selling really removes the item")
-GUI=nil click("Open the Duke's shop") eq(GUI,nil,"not opened twice") op=2238269272 tick() eq(PAUSE,false,"unpaused after the shop")
+GUI=nil click("Open the Duke's shop") eq(GUI,nil,"not opened twice") op=2238269272 tick() eq(PAUSE,false,"unpaused after the shop") eq(HIDES,1,"hidden like the game does")
 eq(fire(R1,{0,inv.addr,work.addr,3},n),0,"unlimited items back after the shop")
-op=0 click("Open the Duke's shop") valid=false tick() eq(PAUSE,false,"unpaused if the shop disappears")
+op=0 click("Open the Duke's shop") valid=false tick() eq(PAUSE,false,"unpaused if the shop disappears") eq(HIDES,1,"nothing to hide then")
+op=0 valid=true click("Open the Duke's shop") eq(PAUSE,true,"open again") HIDES=0 click("Close the Duke's shop") tick() eq(HIDES>0,true,"closed from the menu") eq(PAUSE,false,"unpaused after closing it")
 PAUSE=true GUI=nil click("Open the Duke's shop") eq(GUI,nil,"not opened over another menu") PAUSE=false
 local knife,right=obj("knife"),gitem gitem.m.get_isPlayerEquip=true GONE=nil
 cont.m.get_equipController=obj("eq",{get_equipWeaponRight=function() return right end})
@@ -438,6 +439,31 @@ pick(4) chapter() b.o.m.get_Name="trainer_heisenberg_c02" start() eq(started,b.o
 pick(1) a.active=false
 home.o.m.get_Name="c03_2_Player" chapter() start() eq(has(info(C,"e","c"),"e","c"),true,"the ending keeps the game's own rules") eq(ERR,nil,"no errors with saved data")
 sdk.find_type_definition=fd os.clock=real end
+-- Scenes look for Ethan by name. They get the current character when he is not there.
+do local toptr,comps,path=sdk.to_ptr,go.m.get_Components,nil sdk.to_ptr=function(v) return v end
+local E,C,H=0x70F86523,0x460AEF10,0x98E4B27F local there,asks={},0
+go.m.get_Folder=obj("folder",{get_Path=function() return path end})
+local own=C local def=obj("def",{get_objectName=obj("on",{get_nameHash=function() return own end})},{isa="app.ObjectDefinition"})
+local list_=comps().get_elements() go.m.get_Components=function() return {get_elements=function() return {list_[1],def,list_[2]} end} end
+local gom gom=obj("gom",{findObjects=function(h,q) asks=asks+1 assert(q==nil) local a={0,gom.addr,h,0} hooks.findObjects[1](a) assert(a[3]==h) return obj("l",{get_Count=there[h] or 0}) end})
+local function look(h) local a={0,gom.addr,h,0} hooks.findObjects[1](a) return a[3] end
+local function load(p,n) path,own=p,n PL=false tick() PL=true tick() end
+load("Blank/trainer_mercchris_c02/x",C) eq(look(E),C,"a scene for Ethan gets Chris") eq(look(C),C,"Chris by his own name") eq(look(5),5,"other names are left alone")
+there[E]=1 eq(look(E),E,"the real Ethan comes first") there[E]=nil eq(look(E),C,"and again")
+load("Blank/trainer_heisenberg_c03_1/x",H) eq(look(C),H,"in Chris's section he is replaced") eq(look(E),E,"Ethan is not") load("Blank/trainer_heisenberg_c02_tps/x",H) eq(look(E),H,"third person")
+asks=0 load("Level/c03_1_Player/x",C) eq(look(E),E,"the usual character changes nothing") eq(asks,0,"not even a second search")
+load("Blank/trainer_chris_c02/x",C) gom.m.findObjects=function() error("boom") end eq(look(E),E,"left alone after an error") gom.m.findObjects=function() return obj("l",{get_Count=0}) end eq(look(E),C,"and tried again")
+-- injuries are not drawn, and stay as they were for the story
+local parts=0 local wrap=sdk.find_type_definition sdk.find_type_definition=function(t) local k=t:match("PlayerMeshController%.(%a+)$") if k then return {get_field=function(_,n) return {get_data=function() return k..n end} end} end return wrap(t) end
+local LH,CUT,REC="<LHandState>k__BackingField","<IsRArmCut>k__BackingField","<IsRArmRecovery>k__BackingField" local f={[LH]="Bandage",LegState="LegCut",[CUT]=true,[REC]=true}
+local mesh=obj("mesh",{},f) local seen local function draw() st={} hooks.updateParts[1]{0,mesh.addr} seen={f[LH],f.LegState,f[CUT],f[REC]} parts=parts+1 eq(hooks.updateParts[2](7),7,"returns") end
+mesh.m.updateParts=draw mesh.get_type_definition=function() return {get_method=function() return true end} end cont.m.get_playerMeshController=mesh
+load("Blank/trainer_mercchris_c02/x",C) tick() eq(parts,1,"redrawn once after loading")
+eq(seen[1],"LHandPartsStateNormal","hand looks normal") eq(seen[2],"LegPartsStateNormal","leg too") eq(seen[3] or seen[4],false,"and the arm")
+eq(f[LH].." "..f.LegState.." "..tostring(f[CUT]).." "..tostring(f[REC]),"Bandage LegCut true true","the story keeps its values")
+load("Level/c02_Player/x",E) eq(parts,1,"Ethan is not redrawn") draw() eq(seen[1],"Bandage","and looks injured")
+cont.m.get_playerMeshController=nil sdk.find_type_definition=wrap
+eq(ERR,nil,"no errors with names") go.m.get_Components=comps go.m.get_Folder=nil sdk.to_ptr=toptr PL=false tick() PL=true tick() end
 -- Mercenaries Chris cannot use a healing item or zoom. He gets Ethan's commands for it.
 do local toptr,where,fd,cu=sdk.to_ptr,nil,sdk.find_type_definition,sdk.create_userdata sdk.to_ptr=function(v) return v end
 go.m.get_Folder=obj("folder",{get_Path=function() return where end})

@@ -191,7 +191,7 @@ local saved_pos = nil
 local speed_applied, game_speed_applied = false, false
 local next_slow_tick = 0
 local jobs = {}
-local open_menu = nil           -- { name, is_open } while a game menu we opened is up
+local open_menu = nil           -- { name, is_open, close } while a game menu we opened is up
 local hook_status = {}
 local last_error, last_message = nil, nil
 
@@ -223,6 +223,7 @@ end
 ---------------------------------------------------------------- player
 -- Every playable character has its own updater class, all derived from
 -- PlayerUpdaterBase, so match on the base type.
+local PL1000, PL2000 = 0x70F86523, 0x460AEF10 -- app.ObjectName hashes of Ethan and Chris
 local function resolve_player()
     local props = sdk.get_managed_singleton("app.PropsManager")
     local go = props and props:call("get_Player")
@@ -239,11 +240,24 @@ local function resolve_player()
             local damage = container and container:call("get_damageController")
             if not damage then return end -- still being set up, retry next frame
             local folder = go:call("get_Folder")
+            local path = folder and folder:call("get_Path") or ""
+            local stand_in = nil -- { wanted, own }: whom the story looks for, and who is there
+            if path:find("trainer_", 1, true) then
+                for _, other in ipairs(components:get_elements()) do
+                    if other:get_type_definition():is_a("app.ObjectDefinition") then
+                        local wanted = path:find("_c03_1", 1, true) and PL2000 or PL1000
+                        local own = other:call("get_objectName"):call("get_nameHash")
+                        if own ~= wanted then stand_in = { wanted = wanted, own = own } end
+                        break
+                    end
+                end
+            end
             local can_damage = damage:get_field("CanDamageEvaluatorList")
             player = {
                 go = go,
                 -- Chris from the Mercenaries, played in the story
-                merc_chris = folder ~= nil and folder:call("get_Path"):find("trainer_mercchris", 1, true) ~= nil,
+                merc_chris = path:find("trainer_mercchris", 1, true) ~= nil,
+                stand_in = stand_in,
                 container = container,
                 damage = damage,
                 damage_addr = damage:get_address(),
@@ -648,8 +662,6 @@ hook("app.GlobalService", "msgPreChangeViewDeactivateWorkFolder", unload_charact
 -- ("Pl2000"). The game reads the one that belongs to the character, which is empty when
 -- the save was made with the other. The character in the save decides which one is copied.
 -- Set both just before the game copies the saved data.
-local PL1000, PL2000 = 0x70F86523, 0x460AEF10
-
 local function share_saved_player(info)
     if not loading or not info then return end
     local saved_by_chris = info:call("get_savePlayerID") == PL2000
@@ -674,7 +686,59 @@ hook("app.PlayerInfoProxy", "ProxyToProxy", function(args)
     guarded("play as, saved data", share_saved_player, sdk.to_managed_object(args[3]))
 end, function(ret) return ret end)
 
+-- Scripted scenes look up their target by name. Without this, a scene for Ethan finds nobody
+-- while another character is played, and never takes control of the player. When nobody has
+-- the name, look for the current character instead.
+hook("app.GameObjectManager", "findObjects", function(args)
+    local stand_in = player and player.stand_in
+    if not stand_in or stand_in.busy or sdk.to_int64(args[3]) & 0xFFFFFFFF ~= stand_in.wanted then return end
+    stand_in.busy = true -- the call below comes back here
+    local ok, found = pcall(function()
+        return sdk.to_managed_object(args[2]):call("findObjects", stand_in.wanted, nil):call("get_Count")
+    end)
+    stand_in.busy = nil
+    if ok and found == 0 then args[3] = sdk.to_ptr(stand_in.own) end
+end, function(ret) return ret end)
+
+-- The story injures Ethan's hands and leg by switching to other parts of his model. Other
+-- characters do not have those parts, so theirs disappear. Draw them uninjured, and keep the
+-- real values for the story.
+for _, name in ipairs({ "PlayerMeshController", "PlayerMeshControllerTPS" }) do
+    hook("app." .. name, "updateParts", function(args)
+        local storage = thread.get_hook_storage()
+        storage.mesh = nil
+        if not player or not player.stand_in then return end
+        guarded("play as, body parts", function()
+            local mesh, saved = sdk.to_managed_object(args[2]), {}
+            for field, state in pairs({ ["<LHandState>k__BackingField"] = "LHandPartsState", LegState = "LegPartsState" }) do
+                saved[field] = mesh:get_field(field)
+                mesh:set_field(field, sdk.find_type_definition("app.PlayerMeshController." .. state)
+                    :get_field("Normal"):get_data(nil))
+            end
+            for _, field in ipairs({ "<IsRArmCut>k__BackingField", "<IsRArmRecovery>k__BackingField" }) do
+                saved[field] = mesh:get_field(field)
+                mesh:set_field(field, false)
+            end
+            storage.mesh, storage.saved = mesh, saved
+        end)
+    end, function(ret)
+        local storage = thread.get_hook_storage()
+        if storage.mesh then
+            for field, value in pairs(storage.saved) do storage.mesh:set_field(field, value) end
+        end
+        return ret
+    end)
+end
+
 local function update_swap()
+    local stand_in = player and player.stand_in
+    if stand_in and not stand_in.drawn then -- a save can start with an injury
+        local mesh = player.container:call("get_playerMeshController")
+        if mesh then
+            stand_in.drawn = true
+            if mesh:get_type_definition():get_method("updateParts") then mesh:call("updateParts") end
+        end
+    end
     if check_until then
         local folder, wait = character_folder("trainer_chris_c02")
         if not wait or os.clock() > check_until then swap_files, check_until = folder ~= nil, nil end
@@ -1359,7 +1423,8 @@ local function set_pause(on)
     end
 end
 
--- open() returns a function that tells whether the menu is still up.
+-- open() returns a function that tells whether the menu is still up, and for some menus one
+-- that closes it.
 local function open_game_menu(name, open)
     if not player or not player.inventory then
         last_message = "Load a save first"
@@ -1370,12 +1435,12 @@ local function open_game_menu(name, open)
         return
     end
     set_pause(true)
-    local ok, is_open = pcall(open)
+    local ok, is_open, close = pcall(open)
     if not ok then
         set_pause(false)
         error(is_open, 0)
     end
-    open_menu = { name = name, is_open = is_open }
+    open_menu = { name = name, is_open = is_open, close = close }
     last_message = "Opened the " .. name .. " menu. Close this window to use it."
 end
 
@@ -1383,9 +1448,15 @@ local function update_open_menu()
     if not open_menu then return end
     local ok, still_open = pcall(open_menu.is_open)
     if ok and still_open then return end
+    local close = open_menu.close
     open_menu = nil
     set_pause(false)
+    if ok and close then close() end -- as OpenShopMenuAction.end does
     if not ok then error(still_open, 0) end
+end
+
+local function close_shop()
+    if open_menu and open_menu.close then open_menu.close() end
 end
 
 -- app.OpenShopMenuAction
@@ -1395,10 +1466,16 @@ local function open_shop()
         if assortment:call("get_shopAssortment") == 0 then assortment:call("activateShop", DEFAULT_SHOP) end
         local handle = sdk.get_managed_singleton("app.GUIManager"):call("createGUI", SHOP_GUI, false):add_ref()
         local result = sdk.create_instance("app.GUIShop.OperationResult"):add_ref()
+        result:set_field("contentsID", 2315527539) -- app.GUIShopMode.MenuHash
         handle:call("get_driver"):call("get_order")
             :call("openShop", static_value("app.GUIShopMode", "Menu"), 0, true, result)
         return function()
             return result:call("get_operation") ~= OPERATION_FINISHED and handle:call("isValid")
+        end, function()
+            -- GUIShop.onHide also hides the page that is open, and sets the result to finished.
+            if handle:call("isValid") then
+                handle:call("get_driver"):call("get_order"):call("hide", false, true, true, "")
+            end
         end
     end)
 end
@@ -2161,7 +2238,10 @@ re.on_script_reset(function()
     if player and player == abilities.player then
         for _, elements in pairs(abilities.active) do pcall(abilities.end_all, elements) end
     end
-    if open_menu then pcall(set_pause, false) end
+    if open_menu then
+        if open_menu.close then pcall(open_menu.close) end
+        pcall(set_pause, false)
+    end
     if speed_applied and player then try_call(player.order, "setMoveSpeedRate", 1.0) end
     if game_speed_applied then
         pcall(function() current_scene():call("set_TimeScale", 1.0) end)
@@ -2763,6 +2843,7 @@ end
 local function page_shop()
     ui.card("Open anywhere", function()
         ui.buttons({ { "Open typewriter (save)", open_typewriter }, { "Open the Duke's shop", open_shop } })
+        if open_menu and open_menu.close then ui.buttons({ { "Close the Duke's shop", close_shop } }) end
         ui.note("Save only in calm moments, not in boss fights or scripted scenes.")
     end)
     ui.card("Money", function()

@@ -3,8 +3,11 @@
 ## Unreleased
 
 - Fixed an error while the game is loading.
+- Added "Close the Duke's shop" for when the shop opened from the menu does not close by itself. It is also closed when the scripts are reset.
 - Fixed god mode, ignore hits, one-hit kills and the damage multiplier, which had no effect.
 - Abilities: 38 abilities from The Mercenaries for the story, and an Onslaught gauge that stays full for Mercenaries Chris.
+- Scripted scenes now find the character chosen with "Play as". Before, they looked for Ethan and you could walk around during them.
+- Characters chosen with "Play as" keep their hands when the story injures Ethan.
 - Play as (experimental): play the story as Chris, Mercenaries Chris, Heisenberg or Lady Dimitrescu. Needs LooseFileLoader turned on in REFramework.
 
 ## 1.0.0 — 2026-12-27

@@ -55,11 +55,18 @@ log={error=function(m) ERR=m end}
 reframework={get_game_name=function() return "re8" end,is_drawing_ui=function() return DRAW end,is_key_down=function(_,k) return KEYS[k]==true end,
  get_first_key_down=function() for k in pairs(KEYS) do return k end end}
 re=setmetatable({},{__index=function(_,n) return function(a,b) local f,old=b or a,cbs[n] cbs[n]=old and function() old() f() end or f end end})
-imgui=setmetatable({tree_node=function() return true end,button=function(l) return CLICK[l] end,checkbox=function(l,v) assert(type(v)=="boolean",l) if CHECK[l]~=nil then return true,CHECK[l] end return false,v end,
- slider_float=function(l,v) return false,v end,slider_int=function(l,v) return false,v end,combo=function(l,v,t) if l=="Weapon" then LABELS=t if PICK then return true,PICK end end return false,v end,drag_int=function(l,v) return false,v end,text=function(s) assert(type(s)=="string") end},{__index=function() return function() end end})
+-- No draw lists here, as in REFramework's stable release: the UI falls back to plain widgets.
+-- NAV is the page to open; the window is huge, so no text is wrapped.
+local function xy(x,y) return function() return {x=x,y=y} end end
+Vector2f={new=function(x,y) return {x=x,y=y} end}
+imgui=setmetatable({ImGuiStyleVar={Alpha=0,FramePadding=11},get_window_draw_list=false,push_font_size=false,get_window_size=xy(100000,1000),get_window_pos=xy(0,0),get_cursor_pos=xy(0,0),get_cursor_screen_pos=xy(0,0),
+ get_display_size=xy(1920,1080),get_scroll_max_y=function() return 0 end,calc_text_size=function(s) return {x=#s*8,y=16} end,text_colored=function(s) imgui.text(s) end,tree_node=function() return true end,button=function(l) return l==NAV or CLICK[l] end,checkbox=function(l,v) assert(type(v)=="boolean",l) if CHECK[l]~=nil then return true,CHECK[l] end return false,v end,
+ slider_float=function(l,v) return false,v end,slider_int=function(l,v) return false,v end,combo=function(l,v,t) if l=="##Weapon" then LABELS=t if PICK then return true,PICK end end return false,v end,drag_int=function(l,v) return false,v end,text=function(s) assert(type(s)=="string") end},{__index=function() return function() end end})
 dofile(SCRIPT)
 local T=0; os.clock=function() T=T+1 return T end
-tick=function() cbs.on_pre_application_entry() end; ui=function() cbs.on_draw_ui() end; frame=function() cbs.on_frame() end
+tick=function() cbs.on_pre_application_entry() end; frame=function() cbs.on_frame() end
+PAGES={"Player","Combat","ESP and aimbot","Weapons","Items","Money and shop","Mercenaries","Hotkeys","Status"}
+ui=function() cbs.on_draw_ui() for _,p in ipairs(PAGES) do NAV=p.."##nav" frame() end NAV=nil end
 local function set(l,v) CHECK={[l]=v} ui() CHECK={} end
 local function click(l) CLICK={[l]=true} ui() CLICK={} tick() end
 local function tap(k) KEYS={[k]=true} frame() frame() KEYS={} frame() end
@@ -72,7 +79,7 @@ eq(fire("canDamage",{0,pd.addr},r(1)),1,"hits register unless ignored")
 eq(fire("calcDamage",{0,ed.addr},r(10.0)),10.0,"dmg normal"); set("One-hit kills",true)
 eq(fire("calcDamage",{0,ed.addr},r(10.0)),1000000.0,"one hit"); eq(fire("calcDamage",{0,pd.addr},r(10.0)),10.0,"player dmg unscaled"); eq(fire("calcDamage",{0,ed.addr},r(0.0)),0.0,"zero stays zero")
 local exp=function() W.inc=W.inc-1 return 1 end
-fire("expendBullet",{0,gun.addr},exp) eq(W.inc,6,"mag consumed off"); set("No reload (magazine never empties)",true)
+fire("expendBullet",{0,gun.addr},exp) eq(W.inc,6,"mag consumed off"); set("No reload",true)
 eq(fire("expendBullet",{0,gun.addr},exp),1,"ret kept") eq(W.inc,6,"mag refunded"); eq(fire("get_isLoadNumInfinity",{0,gun.addr},r(0)),1,"inf flag")
 local R1,R2="reduceItem(app.ItemCore.InstanceWork, System.Int32, System.Boolean)","reduceItem(System.UInt32, System.Int32, System.Boolean, System.Boolean)"
 local n=function(a) return a[4] end
@@ -139,7 +146,7 @@ local ret=obj("ret",{setHolding=function(id) HOLD=id end})
 for _,m in ipairs{"setFiring","setRoughHolding"} do HOLD=nil
  set("No spread",false) eq(hooks[m][1]({0,ret.addr,77}),nil,m.." untouched when off") eq(HOLD,nil,m.." not replaced when off")
  set("No spread",true) eq(hooks[m][1]({0,ret.addr,77}),"skip",m.." skipped") eq(HOLD,77,m.." shows steady crosshair") end
-gun.m.get_isPlayerEquip=false set("No reload (magazine never empties)",true) eq(fire("get_isLoadNumInfinity",{0,gun.addr},r(0)),0,"other people's guns not infinite")
+gun.m.get_isPlayerEquip=false set("No reload",true) eq(fire("get_isLoadNumInfinity",{0,gun.addr},r(0)),0,"other people's guns not infinite")
 gun.m.get_isPlayerEquip=true eq(fire("get_isLoadNumInfinity",{0,gun.addr},r(0)),1,"player's gun infinite")
 do local flow=obj("flow",{get_isExecute=function() return SAVING end,requestSlotSaveData=function() if FAIL then error("boom") end SAVING=true end}) S["app.SaveLoadFlowManager"]=flow SAVING=false PAUSE=false
 click("Open typewriter (save)") eq(SAVING,true,"save menu requested") eq(PAUSE,true,"game paused for the save menu") tick() eq(PAUSE,true,"stays paused while it is open")
@@ -158,9 +165,9 @@ PAUSE=true GUI=nil click("Open the Duke's shop") eq(GUI,nil,"not opened over ano
 local knife,right=obj("knife"),gitem gitem.m.get_isPlayerEquip=true GONE=nil
 cont.m.get_equipController=obj("eq",{get_equipWeaponRight=function() return right end})
 click("Discard##item1") eq(GONE,nil,"gun in hand not discarded") right=knife click("Discard##item1") eq(GONE,gwork,"item discarded") end
-do UPS=0 click("Unlock Max health 1") eq(BOOST[3522779904],true,"health boost unlocked") eq(UPS,1,"boost applied once")
-BOOST[4216644824]=true click("Unlock Move speed") eq(UPS,1,"owned boost not applied again")
-NOBOOST=true click("Unlock Guard strength 1") eq(BOOST[1003293312],nil,"unsupported boost reported, not faked") NOBOOST=false
+do UPS=0 click("Unlock##Max health 1") eq(BOOST[3522779904],true,"health boost unlocked") eq(UPS,1,"boost applied once")
+BOOST[4216644824]=true click("Unlock##Move speed") eq(UPS,1,"owned boost not applied again")
+NOBOOST=true click("Unlock##Guard strength 1") eq(BOOST[1003293312],nil,"unsupported boost reported, not faked") NOBOOST=false
 local im=S["app.InventoryManager"].m local add,hook_runs=im.createAndAddItem,false
 im.createAndAddItem=function(id) assert(id==269218988) if FULLINV then return end BAGS=BAGS+1 if hook_runs then LEVEL=LEVEL+1 end end
 FULLINV=false BAGS,LEVEL=0,1 READY=false STANDBY=nil click("Add inventory space") eq(BAGS,0,"waits for the bag prefab") eq(STANDBY,true,"bag prefab requested")
@@ -343,4 +350,13 @@ local said,text={},imgui.text imgui.text=function(s) said[s]=true end ui() eq(sa
 click("Unlock all extra content") ui() eq(said["You already own all 2 extra content items"],true,"says when everything is owned")
 has[1]=nil cpm.buy=function() end click("Unlock all extra content") ui() eq(said["Extra content: 0 unlocked, 1 already owned, 1 FAILED"],true,"failures reported") imgui.text=text
 os.clock=real sdk.find_type_definition=fd eq(ERR,nil,"no errors in the new options") end
+-- The same pages with draw lists.
+do local plain,drawn=imgui,0
+local canvas=setmetatable({},{__index=function(_,n) return function(_,...) for i=1,select("#",...) do assert(select(i,...)~=nil,n) end drawn=drawn+1 end end})
+imgui=setmetatable({get_window_draw_list=function() return canvas end,push_font_size=function() end,
+ invisible_button=function(l) return l==NAV or CLICK[l] end},{__index=plain})
+ERR=nil ui() ui() eq(ERR,nil,"drawn pages: no errors") eq(drawn>100,true,"pages are drawn")
+local was=saved.god_mode click("God mode") eq(saved.god_mode,not was,"drawn switch toggles") click("God mode") eq(saved.god_mode,was,"and back")
+click("X##close") eq(saved.show_window,false,"window can be closed") drawn=0 ui() eq(drawn,0,"nothing drawn while closed")
+imgui=plain set("Show the trainer window",true) eq(saved.show_window,true,"window can be reopened") end
 cbs.on_script_reset() eq(ERR,nil,"no errors logged")

@@ -6,21 +6,27 @@ A trainer for Resident Evil Village, running as a [REFramework](https://github.c
 
 1. Install REFramework for RE8 (`dinput8.dll` in the game folder).
 2. Extract the release zip into the game folder, so the script ends up at `reframework/autorun/re8_trainer.lua`.
-3. Start the game, load a save, press **Insert** and open **Script Generated UI → RE8 Trainer**.
+3. Start the game, load a save, press **Insert**. The trainer has its own window next to REFramework's.
+
+Closed the window? Open **Script Generated UI → RE8 Trainer** in REFramework and turn on "Show the trainer window". REFramework's stable release (1.5.9.1) shows a simpler version of the menu than newer builds do.
 
 Settings are saved in `reframework/data/re8_trainer.json`.
 
 ## Features
 
-| Section | Options |
+| Page | Options |
 |---|---|
-| Player | God mode, ignore hits, heal, save/load position, move speed, game speed |
+| Player | God mode, ignore hits, heal, save/load position, move speed, game speed, the Duke's permanent boosts and extra inventory space |
 | Combat | No reload, unlimited items and reserve ammo, no recoil, no spread, one-hit kills, damage multiplier, fire rate, freeze enemies |
 | ESP and aimbot | Boxes, names, distance, health and lines for enemies, colored by whether they are in the open. Aimbot with aim point, area, smoothing and a line-of-sight check. Triggerbot that fires when an enemy is under the crosshair |
-| The Mercenaries | Infinite time, add time, endless combo, goal without kills, score multiplier, max score |
-| Inventory | Unlock everything the Extra Content Shop sells for CP. Add Lei, CP, items and weapons, change weapon upgrades, add or remove attachments, edit stacks, craft without materials, add all crafting recipes, unlock the Duke's permanent boosts and extra inventory space, discard items, open the save menu and the Duke's shop anywhere |
+| Weapons | Add weapons, change upgrades, add or remove attachments |
+| Items | Add items, edit stacks, discard items, craft without materials, add all crafting recipes |
+| Money and shop | Add Lei and CP, open the save menu and the Duke's shop anywhere, unlock everything the Extra Content Shop sells for CP |
+| Mercenaries | Infinite time, add time, endless combo, goal without kills, score multiplier, max score |
 | Hotkeys | Rebind or disable the hotkeys |
 | Status | Which hooks attached, and the last error |
+
+The number next to a page counts its active options.
 
 Default hotkeys, on the numpad: **1** god mode, **2** no reload, **3** unlimited items, **4** one-hit kills, **5** freeze enemies, **6** heal, **7** save position, **8** load position, **9** ESP, **0** aimbot, **.** triggerbot.
 

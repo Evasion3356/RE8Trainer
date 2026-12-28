@@ -1,5 +1,5 @@
 -- RE8 Trainer for REFramework.
--- Menu: open REFramework (Insert) -> Script Generated UI -> RE8 Trainer.
+-- Menu: press Insert. Its window opens together with REFramework's.
 --
 -- Threading: UI and hotkeys run on the render thread, so they only change cfg or
 -- queue work. Everything that calls into the game runs from UpdateBehavior.
@@ -43,6 +43,7 @@ local cfg = {
     triggerbot = false,
     trigger_always = false, -- false: only while aiming a gun
     hotkeys_enabled = true,
+    show_window = true,
     keys = {
         god_mode = 0x61,       -- Numpad 1
         infinite_mag = 0x62,   -- Numpad 2
@@ -1694,263 +1695,710 @@ re.on_frame(function()
     end
 end)
 
----------------------------------------------------------------- UI
+---------------------------------------------------------------- UI toolkit
+-- The bindings do not name imgui's colour slots. Only numbers below 33 are used: those are
+-- the same in every REFramework build so far. Draw lists and font sizes are missing from the
+-- stable release (1.5.9.1), where plain widgets are used instead.
+local ui = { page = "Player", inset = 0, heights = {}, slides = {}, wraps = {} }
+
+local function rgb(hex, alpha) -- 0xRRGGBB to imgui's 0xAABBGGRR
+    return (alpha or 255) << 24 | (hex & 0xFF) << 16 | (hex & 0xFF00) | hex >> 16
+end
+
+local COLOR = {
+    text = rgb(0xEAE2D8), dim = rgb(0x9C908A), gold = rgb(0xD0AC6C), red = rgb(0xA8222F),
+    bright = rgb(0xD2394A), green = rgb(0x74B56E), window = rgb(0x0F0C0D, 248), side = rgb(0x151112),
+    card = rgb(0x1C1718), line = rgb(0x352A2C), off = rgb(0x3A3032), hover = rgb(0xFFFFFF, 10),
+}
+
+local STYLE_COLORS = {
+    [0] = COLOR.text, [1] = COLOR.dim, [2] = COLOR.window, [3] = 0, [4] = rgb(0x1C1718, 252),
+    [5] = COLOR.line, [7] = rgb(0x2A2224), [8] = rgb(0x382B2E), [9] = rgb(0x472F34),
+    [14] = 0, [15] = rgb(0x43363A), [16] = rgb(0x5C464B), [17] = COLOR.red,
+    [18] = COLOR.bright, [19] = COLOR.red, [20] = COLOR.bright,
+    [21] = rgb(0x2F2527), [22] = rgb(0x5A2029), [23] = COLOR.red,
+    [24] = rgb(0x3D1C22), [25] = rgb(0x5A2029), [26] = COLOR.red,
+    [30] = rgb(0x43363A), [31] = COLOR.red, [32] = COLOR.bright,
+}
+local STYLE_VARS = {
+    { "Alpha", 1.0 }, { "WindowPadding", 0, 0 }, { "WindowRounding", 0 }, { "WindowBorderSize", 1 },
+    { "WindowMinSize", 600, 420 }, { "ChildRounding", 0 }, { "ChildBorderSize", 0 },
+    { "PopupRounding", 4 }, { "FramePadding", 9, 5 }, { "FrameRounding", 4 }, { "FrameBorderSize", 0 },
+    { "ItemSpacing", 8, 7 }, { "ItemInnerSpacing", 6, 5 }, { "ScrollbarSize", 9 },
+    { "ScrollbarRounding", 5 }, { "GrabRounding", 3 }, { "GrabMinSize", 12 },
+}
+
+-- Runs fn, then always finish: anything left open in imgui breaks every other window.
+function ui.scope(finish, fn, ...)
+    local ok, err = pcall(fn, ...)
+    finish()
+    if not ok then error(err, 0) end
+end
+
+function ui.px(n) return math.floor(n * ui.scale + 0.5) end
+
+function ui.styled(fn)
+    local colors, vars = 0, 0
+    ui.scope(function()
+        imgui.pop_style_var(vars)
+        imgui.pop_style_color(colors)
+    end, function()
+        for slot, color in pairs(STYLE_COLORS) do
+            ui.push_color(slot, color)
+            colors = colors + 1
+        end
+        for _, v in ipairs(STYLE_VARS) do
+            local id = imgui.ImGuiStyleVar and imgui.ImGuiStyleVar[v[1]]
+            if id then
+                local scale = v[1] == "Alpha" and 1.0 or ui.scale
+                imgui.push_style_var(id, v[3] and Vector2f.new(v[2] * scale, v[3] * scale) or v[2] * scale)
+                vars = vars + 1
+            end
+        end
+        fn()
+    end)
+end
+
+-- As a signed number, because the binding reads the colour as a 32-bit int.
+function ui.push_color(slot, color)
+    imgui.push_style_color(slot, color >= 0x80000000 and color - 0x100000000 or color)
+end
+
+function ui.canvas() return imgui.get_window_draw_list and imgui.get_window_draw_list() end
+
+function ui.font(size, fn, ...)
+    if not imgui.push_font_size then return fn(...) end
+    imgui.push_font_size(ui.px(size))
+    ui.scope(imgui.pop_font_size, fn, ...)
+end
+
+function ui.child(id, width, height, fn)
+    imgui.begin_child_window(id, { width, height }, false, 0)
+    ui.scope(imgui.end_child_window, fn)
+end
+
+-- Width left on the current line, inside the page's or card's margin.
+function ui.avail()
+    local bar = imgui.get_scroll_max_y() > 0 and ui.px(9) or 0
+    return math.max(imgui.get_window_size().x - imgui.get_cursor_pos().x - ui.inset - bar, 40)
+end
+
+function ui.wrap(text, width)
+    local key = string.format("%d|%d|%s", width, imgui.calc_text_size("A").y, text)
+    local lines = ui.wraps[key]
+    if lines then return lines end
+    lines = {}
+    local line
+    for word in text:gmatch("%S+") do
+        local longer = line and line .. " " .. word or word
+        if line and imgui.calc_text_size(longer).x > width then
+            lines[#lines + 1] = line
+            line = word
+        else
+            line = longer
+        end
+    end
+    lines[#lines + 1] = line
+    ui.wraps[key] = lines
+    return lines
+end
+
+function ui.text(text, color) imgui.text_colored(text, color or COLOR.text) end
+
+function ui.note(text, color)
+    for _, line in ipairs(ui.wrap(text, ui.avail())) do ui.text(line, color or COLOR.dim) end
+end
+
+-- Text in front of a framed widget, on the same line.
+function ui.label(text, width, color)
+    local canvas, at = ui.canvas(), imgui.get_cursor_screen_pos()
+    if canvas then
+        canvas:add_text({ at.x, at.y + ui.px(5) }, color or COLOR.text, text)
+        imgui.set_cursor_screen_pos({ at.x + width, at.y })
+    else
+        ui.text(text, color)
+        imgui.same_line()
+    end
+end
+
+-- Text that takes the height of a framed widget and ends the line.
+function ui.value(text, color)
+    if not ui.canvas() then ui.text(text, color) return end
+    local at = imgui.get_cursor_screen_pos()
+    ui.label(text, 0, color)
+    local size = imgui.calc_text_size(text)
+    imgui.item_size({ at.x, at.y }, { at.x + size.x, at.y + size.y + ui.px(10) })
+end
+
+function ui.card(title, fn)
+    local canvas, at, width, pad = ui.canvas(), imgui.get_cursor_screen_pos(), ui.avail(), ui.px(14)
+    local height = ui.heights[title] -- of the last frame: the background goes under the content
+    if canvas and height then
+        canvas:add_rect_filled({ at.x, at.y }, { at.x + width, at.y + height }, COLOR.card, ui.px(6), 0)
+        canvas:add_rect({ at.x, at.y }, { at.x + width, at.y + height }, COLOR.line, ui.px(6), 0, 1.0)
+    end
+    local inset = ui.inset
+    ui.inset = inset + pad
+    imgui.set_cursor_screen_pos({ at.x + pad, at.y + pad })
+    imgui.begin_group()
+    ui.scope(function()
+        imgui.end_group()
+        ui.inset = inset
+        local bottom = imgui.get_cursor_screen_pos().y - ui.px(7) + pad
+        ui.heights[title] = bottom - at.y
+        imgui.set_cursor_screen_pos({ at.x, bottom + ui.px(5) })
+        imgui.spacing()
+    end, function()
+        ui.text(title, COLOR.gold)
+        fn()
+    end)
+end
+
+-- Returns changed, value, like imgui.checkbox. hotkey is a name in cfg.keys.
+function ui.switch(label, value, tip, hotkey, width)
+    local canvas = ui.canvas()
+    if not canvas then
+        local changed, v = imgui.checkbox(label, value)
+        if tip and imgui.is_item_hovered() then imgui.set_tooltip(tip) end
+        return changed, v
+    end
+    width = width or ui.avail()
+    local at, track_w, track_h = imgui.get_cursor_screen_pos(), ui.px(34), ui.px(18)
+    local right = at.x + width - track_w
+    local cap = hotkey and cfg.hotkeys_enabled and cfg.keys[hotkey] and ui.key_cap(cfg.keys[hotkey])
+    local cap_w, line_h, small_h = 0, imgui.calc_text_size("A").y, 0
+    local lines = {}
+    ui.font(14, function()
+        small_h = imgui.calc_text_size("A").y
+        if cap then cap_w = imgui.calc_text_size(cap).x + ui.px(12) end
+        if tip then lines = ui.wrap(tip, width - track_w - cap_w - ui.px(24)) end
+    end)
+    local pad = ui.px(4)
+    local height = math.max(line_h + #lines * (small_h + 1), track_h) + pad * 2
+    local pressed = imgui.invisible_button(label, { width, height }, 8) -- 8: reachable by keyboard
+    if imgui.is_item_hovered() then
+        canvas:add_rect_filled({ at.x - ui.px(6), at.y }, { at.x + width + ui.px(6), at.y + height },
+            COLOR.hover, ui.px(4), 0)
+    end
+    if pressed then value = not value end
+
+    canvas:add_text({ at.x, at.y + pad }, value and COLOR.text or rgb(0xC9BFB7), label)
+    local top = at.y + pad + math.max(0, (line_h - track_h) * 0.5)
+    ui.font(14, function()
+        for i, line in ipairs(lines) do
+            canvas:add_text({ at.x, at.y + pad + line_h + 1 + (i - 1) * (small_h + 1) }, COLOR.dim, line)
+        end
+        if cap then
+            local x = right - cap_w - ui.px(10)
+            canvas:add_rect({ x, top }, { x + cap_w, top + track_h }, COLOR.off, ui.px(3), 0, 1.0)
+            canvas:add_text({ x + ui.px(6), top + (track_h - small_h) * 0.5 }, COLOR.dim, cap)
+        end
+    end)
+
+    local slide = ui.slides[label] or (value and 1.0 or 0.0)
+    slide = slide + ((value and 1.0 or 0.0) - slide) * 0.3
+    ui.slides[label] = slide
+    canvas:add_rect_filled({ right, top }, { right + track_w, top + track_h },
+        value and COLOR.red or COLOR.off, track_h * 0.5, 0)
+    canvas:add_circle_filled({ right + track_h * 0.5 + (track_w - track_h) * slide, top + track_h * 0.5 },
+        track_h * 0.5 - ui.px(3), value and COLOR.text or COLOR.dim, 24)
+    return pressed, value
+end
+
+function ui.toggle(label, key, tip, width)
+    local changed, v = ui.switch(label, cfg[key], tip, key, width)
+    if changed then cfg[key] = v save_cfg() end
+end
+
+-- Toggles in two columns: { { label, key }, ... }
+function ui.toggles(list)
+    local gap = ui.px(28)
+    local width = math.floor((ui.avail() - gap) * 0.5)
+    local left = imgui.get_cursor_screen_pos().x
+    for i, t in ipairs(list) do
+        if i % 2 == 0 then
+            imgui.same_line()
+            imgui.set_cursor_screen_pos({ left + width + gap, imgui.get_cursor_screen_pos().y })
+        end
+        ui.toggle(t[1], t[2], nil, width)
+    end
+end
+
+function ui.slider(label, key, lo, hi, format, neutral)
+    ui.label(label, ui.px(140), neutral and cfg[key] ~= neutral and COLOR.gold or nil)
+    imgui.set_next_item_width(ui.avail() - (neutral and ui.px(68) or 0))
+    local changed, v = imgui.slider_float("##" .. key, cfg[key], lo, hi, format)
+    if changed then cfg[key] = v save_cfg() end
+    if neutral then
+        imgui.same_line()
+        if imgui.button("Reset##" .. key, { ui.avail(), 0 }) then cfg[key] = neutral save_cfg() end
+    end
+end
+
+function ui.multiplier(label, key, lo, hi) ui.slider(label, key, lo, hi, "%.2fx", 1.0) end
+
+-- Equally wide buttons that fill the line and queue their action: { { label, fn }, ... }
+function ui.buttons(list)
+    local width = math.floor((ui.avail() - ui.px(8) * (#list - 1)) / #list)
+    for i, b in ipairs(list) do
+        if i > 1 then imgui.same_line() end
+        if imgui.button(b[1], { width, 0 }) then queue(b[2]) end
+        if b[3] and imgui.is_item_hovered() then imgui.set_tooltip(b[3]) end
+    end
+end
+
+function ui.main_button(label, fn)
+    ui.push_color(21, rgb(0x7A1C27))
+    ui.scope(function() imgui.pop_style_color(1) end, ui.buttons, { { label, fn } })
+end
+
+function ui.amounts(label, value, id, amounts, fn)
+    ui.label(label, ui.px(60), COLOR.dim)
+    ui.label(value, ui.px(100))
+    local list = {}
+    for i, n in ipairs(amounts) do list[i] = { "+" .. n .. "##" .. id, function() fn(n) end } end
+    ui.buttons(list)
+end
+
+function ui.combo(label, index, labels)
+    ui.label(label, ui.px(90))
+    imgui.set_next_item_width(ui.avail())
+    return imgui.combo("##" .. label, index, labels)
+end
+
+function ui.key_cap(vk) return (key_name(vk):gsub("Numpad", "Num")) end
+
+function ui.dot(color, text)
+    local canvas, at, size = ui.canvas(), imgui.get_cursor_screen_pos(), imgui.calc_text_size("A").y
+    if canvas then
+        canvas:add_circle_filled({ at.x + ui.px(5), at.y + size * 0.5 }, ui.px(4), color, 16)
+        imgui.set_cursor_screen_pos({ at.x + ui.px(16), at.y })
+        ui.text(text, COLOR.dim)
+    else
+        ui.text(text, color)
+    end
+end
+
+function ui.bar(at, width, height, share, color)
+    local canvas = ui.canvas()
+    share = math.max(0.0, math.min(1.0, share))
+    canvas:add_rect_filled({ at.x, at.y }, { at.x + width, at.y + height }, COLOR.off, height * 0.5, 0)
+    if width * share >= height then
+        canvas:add_rect_filled({ at.x, at.y }, { at.x + width * share, at.y + height }, color, height * 0.5, 0)
+    end
+end
+
+---------------------------------------------------------------- UI pages
 local spawn_index, spawn_count = 1, 10
 local weapon_index, all_modes = 1, false
 
-local function checkbox(label, key, tip)
-    local changed, v = imgui.checkbox(label, cfg[key])
-    if tip and imgui.is_item_hovered() then imgui.set_tooltip(tip) end
-    if changed then cfg[key] = v save_cfg() end
-end
-
-local function slider(label, key, lo, hi)
-    local changed, v = imgui.slider_float(label, cfg[key], lo, hi, "%.2fx")
-    if changed then cfg[key] = v save_cfg() end
-    imgui.same_line()
-    if imgui.button("Reset##" .. key) then cfg[key] = 1.0 save_cfg() end
-end
-
-local function amount_buttons(id, amounts, fn)
-    for _, n in ipairs(amounts) do
-        imgui.same_line()
-        if imgui.button("+" .. n .. "##" .. id) then queue(function() fn(n) end) end
-    end
-end
-
-local function draw_player()
-    checkbox("God mode", "god_mode", "No health loss or death from damage. Scripted deaths still kill.")
-    checkbox("Ignore hits", "no_hit_reaction", "Attacks do not register at all. May break scripted grabs.")
-    if imgui.button("Heal") then queue(heal) end
-    imgui.same_line()
-    if imgui.button("Save position") then queue(save_position) end
-    imgui.same_line()
-    if imgui.button("Load position") then queue(load_position) end
-    slider("Move speed", "move_speed", 0.5, 4.0)
-    slider("Game speed", "game_speed", 0.1, 3.0)
-    if view.boosts and imgui.tree_node("Duke's upgrades") then
+local function page_player()
+    ui.card("Survival", function()
+        ui.toggle("God mode", "god_mode", "No health loss or death from damage. Scripted deaths still kill.")
+        ui.toggle("Ignore hits", "no_hit_reaction", "Attacks do not register at all. May break scripted grabs.")
+        ui.main_button("Heal", heal)
+    end)
+    ui.card("Position", function()
+        ui.buttons({ { "Save position", save_position }, { "Load position", load_position } })
+    end)
+    ui.card("Speed", function()
+        ui.multiplier("Move speed", "move_speed", 0.5, 4.0)
+        ui.multiplier("Game speed", "game_speed", 0.1, 3.0)
+    end)
+    if not view.boosts then return end
+    ui.card("Duke's upgrades", function()
         for i, boost in ipairs(BOOSTS) do
+            ui.label(boost[1], ui.avail() - ui.px(110), view.boosts[i] and COLOR.dim or nil)
             if view.boosts[i] then
-                imgui.text(boost[1] .. ": unlocked")
-            elseif imgui.button("Unlock " .. boost[1]) then
-                queue(function() buy_boost(boost) end)
+                ui.value("Unlocked", COLOR.gold)
+            else
+                ui.buttons({ { "Unlock##" .. boost[1], function() buy_boost(boost) end } })
             end
         end
         local bags = view.baggage or 0
-        imgui.text("Extra Baggage: " .. bags .. " of " .. MAX_BAGGAGE)
-        if bags < MAX_BAGGAGE and imgui.button("Add inventory space") then
-            queue(function() buy_baggage() end)
+        ui.note("Extra Baggage: " .. bags .. " of " .. MAX_BAGGAGE)
+        if bags < MAX_BAGGAGE then
+            ui.buttons({ { "Add inventory space", function() buy_baggage() end } })
         end
-        imgui.tree_pop()
-    end
+    end)
 end
 
-local function draw_combat()
-    checkbox("No reload (magazine never empties)", "infinite_mag")
-    checkbox("Craft without materials", "free_craft",
-        "Craft any recipe you own. Materials show as 99 in the craft menu and are not used up.")
-    checkbox("Unlimited items and reserve ammo", "infinite_items",
-        "Ammo, meds, throwables and crafting materials are not used up. Key items still are.")
-    checkbox("No recoil", "no_recoil", "The view no longer kicks. The gun itself still animates.")
-    checkbox("No spread", "no_spread", "Bullets go where you aim. Shotgun pellets all hit one spot.")
-    checkbox("One-hit kills", "one_hit_kill", "Turn off for bosses: skipping a phase can break the fight.")
-    slider("Damage dealt", "damage_mult", 0.1, 20.0)
-    slider("Fire rate", "fire_rate", 0.5, 10.0)
-    local changed, v = imgui.checkbox("Freeze enemies", freeze_enemies)
-    if changed then freeze_enemies = v end
+local function page_combat()
+    ui.card("Ammo", function()
+        ui.toggle("No reload", "infinite_mag", "The magazine never empties.")
+        ui.toggle("Unlimited items and reserve ammo", "infinite_items",
+            "Ammo, meds, throwables and crafting materials are not used up. Key items still are.")
+    end)
+    ui.card("Gun handling", function()
+        ui.toggle("No recoil", "no_recoil", "The view no longer kicks. The gun itself still animates.")
+        ui.toggle("No spread", "no_spread", "Bullets go where you aim. Shotgun pellets all hit one spot.")
+        ui.multiplier("Fire rate", "fire_rate", 0.5, 10.0)
+    end)
+    ui.card("Enemies", function()
+        ui.toggle("One-hit kills", "one_hit_kill", "Turn off for bosses: skipping a phase can break the fight.")
+        local changed, v = ui.switch("Freeze enemies", freeze_enemies, nil, "freeze_enemies")
+        if changed then freeze_enemies = v end
+        ui.multiplier("Damage dealt", "damage_mult", 0.1, 20.0)
+    end)
 end
 
-local function range(label, key, lo, hi, format)
-    local changed, v = imgui.slider_float(label, cfg[key], lo, hi, format)
-    if changed then cfg[key] = v save_cfg() end
-end
-
-local function draw_targeting()
+local function page_targeting()
     if targeting_stopped then
-        imgui.text("ESP, aimbot and triggerbot stopped after an error, see Status.")
-        imgui.text("Save, then restart the game before using them again.")
+        ui.card("Stopped", function()
+            ui.note("ESP, aimbot and triggerbot stopped after an error, see Status.", COLOR.bright)
+            ui.note("Save, then restart the game before using them again.")
+        end)
     end
-    if cfg.esp or cfg.aimbot or cfg.triggerbot then
-        imgui.text(string.format("Enemies: %d active, %d tracked", active_enemies, #targets))
-    end
-    checkbox("ESP", "esp", "Green: in the open. Red: behind something. Yellow: aimbot target.")
-    checkbox("Boxes", "esp_box")
-    checkbox("Names and distance", "esp_name")
-    checkbox("Health", "esp_health")
-    checkbox("Lines", "esp_line")
-    checkbox("Show animals", "esp_animals")
-    range("ESP range", "esp_distance", 5.0, 200.0, "%.0f m")
-    checkbox("Aimbot", "aimbot", "Turns the view to an enemy near the crosshair while you aim a gun.")
-    checkbox("Also when not aiming", "aim_always")
-    checkbox("Only enemies in the open", "aim_visible")
-    checkbox("Show the aimbot area", "aim_circle")
-    local changed, v = imgui.combo("Aim at", cfg.aim_point, AIM_POINTS)
-    if changed then cfg.aim_point = v save_cfg() end
-    range("Area", "aim_fov", 1.0, 60.0, "%.0f degrees")
-    range("Smoothing", "aim_smooth", 0.0, 10.0, "%.1f")
-    checkbox("Triggerbot", "triggerbot", "Fires when an enemy is under the crosshair while you aim a gun.")
-    checkbox("Fire when not aiming", "trigger_always", "Also fires from the hip, with a gun in hand.")
-    checkbox("Target animals", "aim_animals", "Lets the aimbot and triggerbot go for crows, pigs, chickens, goats and fish.")
+    ui.card("ESP", function()
+        ui.toggle("ESP", "esp", "Shows enemies through walls.")
+        ui.dot(VISIBLE, "In the open")
+        imgui.same_line()
+        ui.dot(HIDDEN, "Behind something")
+        imgui.same_line()
+        ui.dot(AIMED, "Aimbot target")
+        ui.toggles({ { "Boxes", "esp_box" }, { "Names and distance", "esp_name" }, { "Health", "esp_health" },
+            { "Lines", "esp_line" }, { "Show animals", "esp_animals" } })
+        ui.slider("ESP range", "esp_distance", 5.0, 200.0, "%.0f m")
+        if cfg.esp or cfg.aimbot or cfg.triggerbot then
+            ui.note(string.format("Enemies: %d active, %d tracked", active_enemies, #targets))
+        end
+    end)
+    ui.card("Aimbot", function()
+        ui.toggle("Aimbot", "aimbot", "Turns the view to an enemy near the crosshair while you aim a gun.")
+        ui.toggle("Also when not aiming", "aim_always")
+        ui.toggle("Only enemies in the open", "aim_visible")
+        ui.toggle("Show the aimbot area", "aim_circle")
+        ui.label("Aim at", ui.px(140))
+        imgui.set_next_item_width(ui.avail())
+        local changed, v = imgui.combo("##aim_point", cfg.aim_point, AIM_POINTS)
+        if changed then cfg.aim_point = v save_cfg() end
+        ui.slider("Area", "aim_fov", 1.0, 60.0, "%.0f degrees")
+        ui.slider("Smoothing", "aim_smooth", 0.0, 10.0, "%.1f")
+    end)
+    ui.card("Triggerbot", function()
+        ui.toggle("Triggerbot", "triggerbot", "Fires when an enemy is under the crosshair while you aim a gun.")
+        ui.toggle("Fire when not aiming", "trigger_always", "Also fires from the hip, with a gun in hand.")
+    end)
+    ui.card("Aimbot and triggerbot targets", function()
+        ui.toggle("Target animals", "aim_animals", "Go for crows, pigs, chickens, goats and fish too.")
+    end)
 end
 
-local function draw_mercenaries()
-    imgui.text("Scores made with these may be sent to RE NET. Turn them off for real records.")
-    checkbox("Infinite time", "merc_time", "The clock stops. Time orbs still add to it.")
-    imgui.text("Add time")
-    amount_buttons("merc_time", { 60, 300 }, add_merc_time)
-    checkbox("Combo never runs out", "merc_combo")
-    checkbox("Goal appears at once", "merc_goal", "Without having to kill enough enemies first.")
-    slider("Score multiplier", "merc_score", 1.0, 100.0)
-    if imgui.button("Max score") then queue(max_merc_score) end
+local function draw_gun(i, gun)
+    for _, stat in ipairs(gun.stats) do
+        local id = "##gun" .. i .. "_" .. stat.index
+        local function step(n)
+            queue(function()
+                set_upgrades(gun.work, function(s) return s.index == stat.index and s.level + n or nil end)
+            end)
+        end
+        ui.label(stat.name, ui.px(120))
+        if imgui.button("-" .. id, { ui.px(28), 0 }) then step(-1) end
+        imgui.same_line()
+        local canvas, at = ui.canvas(), imgui.get_cursor_screen_pos()
+        if canvas and stat.max > 0 then
+            local width = ui.px(150)
+            local each_w = width / stat.max
+            for n = 1, stat.max do
+                local x, y = at.x + (n - 1) * each_w, at.y + ui.px(9)
+                canvas:add_rect_filled({ x, y }, { x + each_w - ui.px(3), y + ui.px(8) },
+                    n <= stat.level and COLOR.gold or COLOR.off, ui.px(2), 0)
+            end
+            imgui.set_cursor_screen_pos({ at.x + width + ui.px(5), at.y })
+        end
+        if imgui.button("+" .. id, { ui.px(28), 0 }) then step(1) end
+        imgui.same_line()
+        ui.value(string.format("%d / %d", stat.level, stat.max), COLOR.dim)
+    end
+    if #gun.stats > 0 then
+        ui.buttons({
+            { "Max all##gun" .. i, function() set_upgrades(gun.work, function(s) return s.max end) end },
+            { "Stock##gun" .. i, function() set_upgrades(gun.work, function() return 0 end) end },
+        })
+    elseif #gun.parts == 0 then
+        ui.note("The game has no upgrades or attachments for this gun.")
+    end
+    for _, part in ipairs(gun.parts) do
+        local change = part.attached and detach_part or attach_part
+        ui.buttons({ { (part.attached and "Remove " or "Attach ") .. part.name .. "##gun" .. i,
+            function() change(gun.work, part) end } })
+    end
 end
 
-local function draw_inventory()
-    if imgui.button("Open typewriter (save)") then queue(open_typewriter) end
-    imgui.same_line()
-    if imgui.button("Open the Duke's shop") then queue(open_shop) end
-    if imgui.button("Add all crafting recipes") then queue(add_all_recipes) end
-
-    imgui.text("Lei: " .. tostring(view.money or "-"))
-    amount_buttons("lei", { 1000, 10000, 100000 }, function(n)
-        if player and player.inventory then player.inventory:call("addMoney", n) end
-    end)
-    imgui.text("CP: " .. tostring(view.cp or "-"))
-    amount_buttons("cp", { 1000, 10000, 100000 }, function(n)
-        local cp = sdk.get_managed_singleton("app.CPManager")
-        if cp then cp:call("addCP", n) end
-    end)
-    if imgui.button("Unlock all extra content") then queue(unlock_extras) end
-    if imgui.is_item_hovered() then
-        imgui.set_tooltip("Everything the Extra Content Shop sells for CP: figures, art, weapons and infinite ammo.")
-    end
-
-    local changed, v = imgui.combo("Item", spawn_index, spawn_labels)
-    if changed then spawn_index = v end
-    changed, v = imgui.slider_int("Amount", spawn_count, 1, 100)
-    if changed then spawn_count = v end
-    if imgui.button("Add item") then
-        local entry, count = SPAWNABLE[spawn_index], spawn_count
-        queue(function() add_item(entry[1], entry[2], count) end)
-    end
-
-    if view.weapons then
-        changed, v = imgui.checkbox("Show weapons from other modes", all_modes)
+local function page_weapons()
+    ui.card("Add a weapon", function()
+        if not view.weapons then ui.note("Weapon list not available yet.") return end
+        local changed, v = ui.switch("Show weapons from other modes", all_modes)
         if changed then all_modes, weapon_index = v, 1 end
         local weapons = all_modes and view.weapons.all or view.weapons.story
         if not weapons.list[weapon_index] then weapon_index = 1 end
-        changed, v = imgui.combo("Weapon", weapon_index, weapons.labels)
+        changed, v = ui.combo("Weapon", weapon_index, weapons.labels)
         if changed then weapon_index = v end
-        if imgui.button("Add weapon") then
-            local weapon = weapons.list[weapon_index]
-            if weapon then queue(function() add_weapon(weapon) end) end
-        end
-    else
-        imgui.text("Weapon list not available yet.")
-    end
-
-    if imgui.tree_node("Weapon upgrades") then
-        if #view.guns == 0 then imgui.text("No guns in the inventory.") end
+        local weapon = weapons.list[weapon_index]
+        if weapon then ui.main_button("Add weapon", function() add_weapon(weapon) end) end
+    end)
+    ui.card("Upgrades and attachments", function()
+        if #view.guns == 0 then ui.note("No guns in the inventory.") end
         for i, gun in ipairs(view.guns) do
-            if imgui.tree_node(gun.name .. "##gun" .. i) then
-                for _, stat in ipairs(gun.stats) do
-                    local id = "##gun" .. i .. "_" .. stat.index
-                    for _, step in ipairs({ -1, 1 }) do
-                        if imgui.button((step < 0 and "-" or "+") .. id) then
-                            queue(function()
-                                set_upgrades(gun.work, function(s)
-                                    return s.index == stat.index and s.level + step or nil
-                                end)
-                            end)
-                        end
-                        imgui.same_line()
-                    end
-                    imgui.text(string.format("%s: %d / %d", stat.name, stat.level, stat.max))
-                end
-                if #gun.stats > 0 then
-                    if imgui.button("Max all##gun" .. i) then
-                        queue(function() set_upgrades(gun.work, function(s) return s.max end) end)
-                    end
-                    imgui.same_line()
-                    if imgui.button("Stock##gun" .. i) then
-                        queue(function() set_upgrades(gun.work, function() return 0 end) end)
-                    end
-                elseif #gun.parts == 0 then
-                    imgui.text("The game has no upgrades or attachments for this gun.")
-                end
-                for _, part in ipairs(gun.parts) do
-                    if part.attached then
-                        if imgui.button("Remove " .. part.name .. "##gun" .. i) then
-                            queue(function() detach_part(gun.work, part) end)
-                        end
-                    elseif imgui.button("Attach " .. part.name .. "##gun" .. i) then
-                        queue(function() attach_part(gun.work, part) end)
-                    end
-                end
-                imgui.tree_pop()
-            end
+            if imgui.tree_node(gun.name .. "##gun" .. i) then ui.scope(imgui.tree_pop, draw_gun, i, gun) end
         end
-        imgui.tree_pop()
-    end
+    end)
+end
 
-    if imgui.tree_node("Edit stacks and discard") then
+local function page_items()
+    ui.card("Add an item", function()
+        local changed, v = ui.combo("Item", spawn_index, spawn_labels)
+        if changed then spawn_index = v end
+        ui.label("Amount", ui.px(90))
+        imgui.set_next_item_width(ui.avail())
+        changed, v = imgui.slider_int("##Amount", spawn_count, 1, 100)
+        if changed then spawn_count = v end
+        local entry, count = SPAWNABLE[spawn_index], spawn_count
+        ui.main_button("Add item", function() add_item(entry[1], entry[2], count) end)
+    end)
+    ui.card("Crafting", function()
+        ui.toggle("Craft without materials", "free_craft",
+            "Craft any recipe you own. Materials show as 99 in the craft menu and are not used up.")
+        ui.buttons({ { "Add all crafting recipes", add_all_recipes } })
+    end)
+    ui.card("Your items", function()
+        if #view.items == 0 then ui.note("Nothing in the inventory.") end
         for i, item in ipairs(view.items) do
+            ui.label(item.name, ui.avail() - ui.px(190), item.key and COLOR.dim or nil)
             if item.key then
-                imgui.text(item.name .. " (key item)")
+                ui.value("Key item", COLOR.dim)
             else
-                if imgui.button("Discard##item" .. i) then
-                    queue(function() discard_item(item.work, item.name) end)
-                end
-                imgui.same_line()
-                local edited, n = imgui.drag_int(item.name .. "##item" .. i, item.stack, 1, 1, 999)
+                imgui.set_next_item_width(ui.px(96))
+                local edited, n = imgui.drag_int("##item" .. i, item.stack, 1, 1, 999)
                 if edited and n >= 1 then
                     item.stack = n
                     queue(function() item.work:call("set_stackSize", n) end)
                 end
+                imgui.same_line()
+                ui.buttons({ { "Discard##item" .. i, function() discard_item(item.work, item.name) end } })
             end
         end
-        imgui.tree_pop()
-    end
+    end)
 end
 
-local function draw_hotkeys()
-    checkbox("Enable hotkeys", "hotkeys_enabled")
-    for _, a in ipairs(ACTIONS) do
-        local waiting = rebinding == a[1]
-        if imgui.button((waiting and "Press a key..." or "Rebind") .. "##" .. a[1]) then rebinding = a[1] end
-        imgui.same_line()
-        imgui.text(a[2] .. ": " .. key_name(cfg.keys[a[1]]))
-    end
+local function page_shop()
+    ui.card("Open anywhere", function()
+        ui.buttons({ { "Open typewriter (save)", open_typewriter }, { "Open the Duke's shop", open_shop } })
+        ui.note("Save only in calm moments, not in boss fights or scripted scenes.")
+    end)
+    ui.card("Money", function()
+        ui.amounts("Lei", tostring(view.money or "-"), "lei", { 1000, 10000, 100000 }, function(n)
+            if player and player.inventory then player.inventory:call("addMoney", n) end
+        end)
+        ui.amounts("CP", tostring(view.cp or "-"), "cp", { 1000, 10000, 100000 }, function(n)
+            local cp = sdk.get_managed_singleton("app.CPManager")
+            if cp then cp:call("addCP", n) end
+        end)
+    end)
+    ui.card("Extra Content Shop", function()
+        ui.note("Everything it sells for CP: figures, art, weapons and infinite ammo.")
+        ui.main_button("Unlock all extra content", unlock_extras)
+    end)
 end
 
-local function draw_status()
-    for _, h in ipairs(hook_status) do imgui.text((h[2] and "OK       " or "MISSING  ") .. h[1]) end
+local function page_mercenaries()
+    ui.card("Before you play", function()
+        ui.note("Scores made with these may be sent to RE NET. Turn them off for real records.", COLOR.bright)
+    end)
+    ui.card("Time", function()
+        ui.toggle("Infinite time", "merc_time", "The clock stops. Time orbs still add to it.")
+        ui.label("Add seconds", ui.px(140))
+        ui.buttons({ { "+60##merc_time", function() add_merc_time(60) end },
+            { "+300##merc_time", function() add_merc_time(300) end } })
+    end)
+    ui.card("Score", function()
+        ui.toggle("Combo never runs out", "merc_combo")
+        ui.toggle("Goal appears at once", "merc_goal", "Without having to kill enough enemies first.")
+        ui.multiplier("Score multiplier", "merc_score", 1.0, 100.0)
+        ui.main_button("Max score", max_merc_score)
+    end)
+end
+
+local function page_hotkeys()
+    ui.card("Hotkeys", function()
+        ui.toggle("Enable hotkeys", "hotkeys_enabled")
+        for _, a in ipairs(ACTIONS) do
+            local waiting = rebinding == a[1]
+            ui.label(a[2], ui.avail() - ui.px(230))
+            ui.label(key_name(cfg.keys[a[1]]), ui.px(110), COLOR.gold)
+            if imgui.button((waiting and "Press a key" or "Rebind") .. "##" .. a[1], { ui.avail(), 0 }) then
+                rebinding = a[1]
+            end
+        end
+        ui.note("Esc cancels a rebind.")
+    end)
+end
+
+local function page_status()
     if last_error then
-        imgui.text("Last error: " .. last_error)
-        if imgui.button("Clear error") then last_error = nil end
+        ui.card("Last error", function()
+            ui.note(last_error, COLOR.bright)
+            if imgui.button("Clear error") then last_error = nil end
+        end)
+    end
+    local attached = 0
+    for _, h in ipairs(hook_status) do if h[2] then attached = attached + 1 end end
+    ui.card("Game hooks", function()
+        ui.note(string.format("%d of %d attached", attached, #hook_status))
+        for _, h in ipairs(hook_status) do
+            ui.dot(h[2] and COLOR.green or COLOR.bright, h[2] and h[1] or "MISSING  " .. h[1])
+        end
+    end)
+end
+
+-- Name, page, and the settings counted in the badge.
+local PAGES = {
+    { "Player", page_player, { "god_mode", "no_hit_reaction", "move_speed", "game_speed" } },
+    { "Combat", page_combat,
+        { "infinite_mag", "infinite_items", "no_recoil", "no_spread", "one_hit_kill", "damage_mult", "fire_rate" } },
+    { "ESP and aimbot", page_targeting, { "esp", "aimbot", "triggerbot" } },
+    { "Weapons", page_weapons, {} },
+    { "Items", page_items, { "free_craft" } },
+    { "Money and shop", page_shop, {} },
+    { "Mercenaries", page_mercenaries, { "merc_time", "merc_combo", "merc_goal", "merc_score" } },
+    { "Hotkeys", page_hotkeys, {} },
+    { "Status", page_status, {} },
+}
+
+---------------------------------------------------------------- UI window
+local function draw_nav(page, width)
+    local name, active = page[1], 0
+    for _, key in ipairs(page[3]) do
+        if cfg[key] == true or (type(cfg[key]) == "number" and cfg[key] ~= 1.0) then active = active + 1 end
+    end
+    if name == "Combat" and freeze_enemies then active = active + 1 end
+    local canvas, selected = ui.canvas(), ui.page == name
+    if not canvas then
+        ui.push_color(21, selected and COLOR.red or rgb(0x2F2527))
+        ui.scope(function() imgui.pop_style_color(1) end, function()
+            if imgui.button(name .. "##nav", { width, 0 }) then ui.page = name end
+        end)
+        return
+    end
+    local at, height = imgui.get_cursor_screen_pos(), ui.px(34)
+    if imgui.invisible_button(name .. "##nav", { width, height }, 8) then ui.page, selected = name, true end
+    local hovered = imgui.is_item_hovered()
+    if selected then
+        canvas:add_rect_filled_multi_color({ at.x, at.y }, { at.x + width, at.y + height },
+            rgb(0xA8222F, 110), rgb(0xA8222F, 0), rgb(0xA8222F, 0), rgb(0xA8222F, 110))
+        canvas:add_rect_filled({ at.x, at.y }, { at.x + ui.px(3), at.y + height }, COLOR.bright, 0, 0)
+    elseif hovered then
+        canvas:add_rect_filled({ at.x, at.y }, { at.x + width, at.y + height }, COLOR.hover, 0, 0)
+    end
+    local line_h = imgui.calc_text_size("A").y
+    canvas:add_text({ at.x + ui.px(18), at.y + (height - line_h) * 0.5 },
+        (selected or hovered) and COLOR.text or COLOR.dim, name)
+    local error_here = name == "Status" and last_error
+    if active > 0 or error_here then
+        local badge = error_here and "!" or tostring(active)
+        local x, y = at.x + width - ui.px(20), at.y + height * 0.5
+        ui.font(14, function()
+            local size = imgui.calc_text_size(badge)
+            canvas:add_circle_filled({ x, y }, ui.px(9), COLOR.red, 20)
+            canvas:add_text({ x - size.x * 0.5, y - size.y * 0.5 }, COLOR.text, badge)
+        end)
     end
 end
 
-local SECTIONS = {
-    { "Player", draw_player }, { "Combat", draw_combat },
-    { "ESP and aimbot", draw_targeting }, { "The Mercenaries", draw_mercenaries },
-    { "Inventory", draw_inventory },
-    { "Hotkeys", draw_hotkeys }, { "Status", draw_status },
-}
+local function draw_header(origin, width, height)
+    local canvas = ui.canvas()
+    local health = player and view.health
+    local status = health and string.format("Health: %.0f / %.0f", health, view.max_health)
+        or "Load a save to use the trainer."
+    if canvas then
+        canvas:add_rect_filled_multi_color({ origin.x, origin.y }, { origin.x + width, origin.y + height },
+            rgb(0x4A121A), rgb(0x171112), rgb(0x171112), rgb(0x2A0D12))
+        canvas:add_rect_filled({ origin.x, origin.y + height - 1 }, { origin.x + width, origin.y + height },
+            COLOR.red, 0, 0)
+        ui.font(25, function()
+            canvas:add_text({ origin.x + ui.px(18), origin.y + ui.px(9) }, COLOR.text, "RE8 TRAINER")
+        end)
+        ui.font(14, function()
+            canvas:add_text({ origin.x + ui.px(19), origin.y + ui.px(39) }, COLOR.gold, "Resident Evil Village")
+            local bar_w = ui.px(200)
+            local x = origin.x + width - bar_w - ui.px(56)
+            local text_w = imgui.calc_text_size(status).x
+            canvas:add_text({ x + bar_w - text_w, origin.y + ui.px(16) }, health and COLOR.text or COLOR.dim, status)
+            if health then
+                local share = view.max_health > 0 and health / view.max_health or 0
+                ui.bar({ x = x, y = origin.y + ui.px(38) }, bar_w, ui.px(7), share,
+                    share > 0.35 and COLOR.green or COLOR.bright)
+            end
+        end)
+    else
+        imgui.set_cursor_screen_pos({ origin.x + ui.px(18), origin.y + ui.px(9) })
+        ui.text("RE8 TRAINER   " .. status, COLOR.gold)
+    end
+    imgui.set_cursor_screen_pos({ origin.x + width - ui.px(40), origin.y + ui.px(16) })
+    if imgui.button("X##close", { ui.px(28), ui.px(28) }) then cfg.show_window = false save_cfg() end
+    if imgui.is_item_hovered() then
+        imgui.set_tooltip("Close. To reopen: Script Generated UI, RE8 Trainer.")
+    end
+end
+
+local function draw_window()
+    local origin, size = imgui.get_window_pos(), imgui.get_window_size()
+    local header, footer, side = ui.px(62), ui.px(30), ui.px(170)
+    local body = math.max(size.y - header - footer, 50)
+    local canvas = ui.canvas()
+    draw_header(origin, size.x, header)
+    if canvas then
+        canvas:add_rect_filled({ origin.x, origin.y + header }, { origin.x + side, origin.y + size.y }, COLOR.side, 0, 0)
+    end
+
+    imgui.set_cursor_screen_pos({ origin.x, origin.y + header + ui.px(10) })
+    ui.child("##nav", side, body - ui.px(10), function()
+        for _, page in ipairs(PAGES) do draw_nav(page, side) end
+    end)
+
+    imgui.set_cursor_screen_pos({ origin.x + side, origin.y + header })
+    ui.child("##page_" .. ui.page, size.x - side - 1, body, function() -- one per page keeps its scroll position
+        local margin = ui.px(16)
+        ui.inset = margin
+        local at = imgui.get_cursor_screen_pos()
+        imgui.set_cursor_screen_pos({ at.x + margin, at.y + margin })
+        imgui.begin_group()
+        ui.scope(imgui.end_group, function()
+            for _, page in ipairs(PAGES) do
+                if page[1] == ui.page then guarded("ui " .. page[1], page[2]) end
+            end
+            imgui.spacing()
+        end)
+    end)
+
+    imgui.set_cursor_screen_pos({ origin.x + side + ui.px(16), origin.y + size.y - footer + ui.px(6) })
+    if last_message or not last_error then
+        ui.dot(last_message and COLOR.gold or COLOR.off, last_message or "Ready")
+        if last_error then imgui.same_line() end
+    end
+    if last_error then ui.dot(COLOR.bright, "An error occurred, see Status.") end
+end
+
+-- Its own window, shown together with REFramework's.
+re.on_frame(function()
+    if not cfg.show_window or not reframework:is_drawing_ui() then return end
+    guarded("window", function()
+        ui.scale = imgui.calc_text_size("A").y / 16.0
+        ui.styled(function()
+            local screen = imgui.get_display_size()
+            local width, height = math.min(ui.px(780), screen.x), math.min(ui.px(700), screen.y)
+            imgui.set_next_window_size({ width, height }, 4) -- 4: only the first time
+            imgui.set_next_window_pos({ math.max(screen.x - width - 60, 0), math.max((screen.y - height) * 0.5, 0) }, 4)
+            -- No title bar, scrollbar, wheel scrolling or collapsing.
+            imgui.begin_window("RE8 Trainer", nil, 1 | 8 | 16 | 32)
+            ui.scope(imgui.end_window, draw_window)
+        end)
+    end)
+end)
 
 re.on_draw_ui(function()
     if not imgui.tree_node("RE8 Trainer") then return end
-    if player and view.health then
-        imgui.text(string.format("Health: %.0f / %.0f", view.health, view.max_health))
-    else
-        imgui.text("Load a save to use the trainer.")
-    end
-    if last_message then imgui.text(last_message) end
-    if last_error then imgui.text("An error occurred, see Status.") end
-    for _, s in ipairs(SECTIONS) do
-        if imgui.tree_node(s[1]) then
-            guarded("ui " .. s[1], s[2])
-            imgui.tree_pop()
-        end
-    end
+    local changed, v = imgui.checkbox("Show the trainer window", cfg.show_window)
+    if changed then cfg.show_window = v save_cfg() end
     imgui.tree_pop()
 end)

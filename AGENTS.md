@@ -37,6 +37,7 @@ After a game update, dump again and run the tests with `--sdk`. Method names tha
 - Keep effects on the player where possible: compare against `player.damage_addr`, check `get_isPlayerEquip`, or hook a player-only class.
 - **Never call a method with a `ref` parameter from Lua** (shown in the dump, checked by `run_tests.py --sdk`). Passing the object makes the engine write over its type information, and the game crashes later, in the garbage collector.
 - "caught (...) exception" comes from inside the engine. Do not catch it and carry on every frame: `targeting()` stops at the first one.
+- **UI:** the window is drawn from `re.on_frame` while REFramework's menu is open. Close everything opened in imgui through `ui.scope`, also after an error. The bindings have no names for colour slots: use only numbers below 33, which are the same in imgui 1.90.1 (stable) and 1.92.0. The stable release lacks `get_window_draw_list` and `push_font_size`, so every drawn widget needs the plain fallback. The tests run on the plain one, with a short pass over the drawn one.
 - Undo engine state (time scales, move speed) in `on_script_reset`.
 
 ## Verified in the game's code

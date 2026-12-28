@@ -11,4 +11,5 @@ First version.
 - The Mercenaries: infinite time, add time, endless combo, goal without kills, score multiplier, max score.
 - Unlock everything the Extra Content Shop sells for CP.
 - Inventory: add Lei, CP, items and weapons, change weapon upgrades, add or remove attachments, edit stack sizes, craft without materials, add all crafting recipes, unlock the Duke's permanent boosts and extra inventory space, discard items, open the save menu and the Duke's shop anywhere.
+- Its own window with a page for each group of options, showing health, active options and hotkeys.
 - Rebindable hotkeys, and a status page showing which hooks attached.

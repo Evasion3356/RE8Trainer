@@ -8,6 +8,64 @@ if reframework:get_game_name() ~= "re8" then return end
 
 local CFG_PATH = "re8_trainer.json"
 
+-- The Mercenaries' abilities: { setting, app.MercenariesAbility hash, the game's name, tip }.
+-- A character's own abilities need its status class. Left out are those that need that mode's
+-- manager: health, speed, exploding or slowed enemies, and guarding.
+local abilities = {
+    stopped = false, -- after an error
+    player = nil,    -- who the running abilities belong to
+    active = {},     -- setting -> its effects (app.AbilityElementBase)
+    cards = {
+        { title = "Any character", list = {
+            { "ability_no_brainer", 472714240, "No Brainer", "Headshots do more damage." },
+            { "ability_infighter", 3431026299, "Infighter", "Close-combat attacks do more damage." },
+            { "ability_out_of_reach", 1321985305, "Out of Reach", "Long-distance attacks do more damage." },
+            { "ability_blade_master", 3966818920, "Blade Master", "Knives do five times more damage." },
+            { "ability_pistol_master", 2188279462, "Pistol Master", "Handguns do more damage." },
+            { "ability_shotgun_master", 3687367203, "Shotgun Master", "Shotguns do more damage." },
+            { "ability_break_shot", 1123524012, "Break Shot", "The first attack on an enemy with full health does more damage." },
+            { "ability_fickle_shooter", 1238556926, "Fickle Shooter", "Attack increases when switching between enemies." },
+            { "ability_execution", 2141349438, "Execution", "Much more damage to enemies below 30% health." },
+            { "ability_masamune", 704095583, "Masamune", "Knife attacks are 10 times stronger, other weapons much weaker." },
+            { "ability_thick_skinned", 2104675100, "Thick Skinned", "You take less damage." },
+            { "ability_gruesome_gourmet", 2355803760, "Gruesome Gourmet", "Recover a little health when an enemy is defeated." },
+            { "ability_adrenaline", 1660066251, "Adrenaline", "Recover a little health when attacking with a gun." },
+            { "ability_magic_magazine", 2714506647, "Magic Magazine", "Ammo capacity doubles." },
+        } },
+        { title = "Chris (Mercenaries)", status = "app.PlayerStatusPl2001", character = 3, list = {
+            { "ability_followup_shot", 1919962540, "Followup Shot", "After a left hook, the next shot does more damage." },
+            { "ability_energized_punch", 166129363, "Energized Punch", "Straight punches fill the Onslaught gauge." },
+            { "ability_energized_hook", 55465925, "Energized Hook", "Left hooks fill the Onslaught gauge." },
+            { "ability_energized_guns", 1906534543, "Energized Guns", "Killing with a gun fills the Onslaught gauge a little." },
+            { "ability_finishing_reload", 2453517673, "Finishing Reload", "Killing with a straight punch reloads your gun." },
+            { "ability_headshot_boost", 4199011127, "Headshot Boost", "Headshot kills during Onslaught fill the gauge." },
+            { "ability_auto_onslaught", 3079449289, "Auto Onslaught", "The Onslaught gauge fills over time." },
+            { "ability_absolute_onslaught", 3524731863, "Absolute Onslaught", "Onslaught lasts longer." },
+        } },
+        { title = "Heisenberg", status = "app.PlayerStatusPl4000", character = 4, list = {
+            { "ability_iron_will", 3110813234, "Iron Will", "No flinching while slamming the hammer or charging projectiles." },
+            { "ability_electro_static_shuffle", 591549576, "Electro-static Shuffle", "Much faster movement, except while Magnetic Field is active." },
+            { "ability_speedy_swing", 224434091, "Speedy Swing", "The hammer swings faster." },
+            { "ability_sos", 1950878214, "S.O.S.", "Shorter wait between Soldat Jets." },
+            { "ability_charging_slam", 2089719235, "Charging Slam", "Hitting three or more enemies with a slam charges the hammer." },
+            { "ability_electromagnetic_boost", 204297090, "Electromagnetic Boost", "Projectiles charge faster while Magnetic Field is active." },
+            { "ability_healing_hammer", 3471206259, "Healing Hammer", "Recover a little health when attacking with the hammer." },
+            { "ability_razor_ricochet", 3205755856, "Razor Ricochet", "Sawblades ricochet." },
+        } },
+        { title = "Lady Dimitrescu", status = "app.PlayerStatusPl6000", character = 5, list = {
+            { "ability_slam_tastic", 3552531082, "Slam-tastic", "Slamming an enemy into others raises Power and Thrill." },
+            { "ability_vigorous_vanity", 2166505823, "Vigorous Vanity", "Hitting three or more enemies with a vanity shortens the wait for the next." },
+            { "ability_thrill_keeper", 589350774, "Thrill Keeper", "Thrill lasts longer." },
+            { "ability_lady_scissorhands", 259406322, "Lady Scissorhands", "Slicing with the nails does more damage." },
+            { "ability_entomophobia", 1635556807, "Entomophobia", "More damage to enemies swarmed by flies." },
+            { "ability_thrilling_quick_step", 2495538053, "Thrilling Quick Step", "Faster movement, even more with a full Thrill gauge." },
+            { "ability_blood_sacrifice", 1844909633, "Blood Sacrifice", "Every kill shortens the wait for summoning a daughter." },
+            { "ability_dicing_demise", 880518029, "Dicing Demise", "Two-handed slices do much more damage to enemies at half health or less." },
+        } },
+    },
+    keys = { "onslaught_ready" },
+}
+
 local cfg = {
     god_mode = false,
     no_hit_reaction = false,
@@ -25,6 +83,8 @@ local cfg = {
     merc_score = 1.0,
     move_speed = 1.0,
     game_speed = 1.0,
+    character = 1,         -- index into CHARACTERS
+    character_all = false, -- also in the prologue, Chris's section and the ending
     esp = false,
     esp_box = true,
     esp_name = true,
@@ -42,6 +102,7 @@ local cfg = {
     aim_animals = false,   -- aimbot and triggerbot
     triggerbot = false,
     trigger_always = false, -- false: only while aiming a gun
+    onslaught_ready = false, -- Mercenaries Chris
     hotkeys_enabled = true,
     show_window = true,
     keys = {
@@ -58,6 +119,13 @@ local cfg = {
         triggerbot = 0x6E,     -- Numpad .
     },
 }
+
+for _, card in ipairs(abilities.cards) do
+    for _, a in ipairs(card.list) do
+        cfg[a[1]] = false
+        abilities.keys[#abilities.keys + 1] = a[1]
+    end
+end
 
 do
     local ok, loaded = pcall(json.load_file, CFG_PATH)
@@ -158,7 +226,8 @@ end
 local function resolve_player()
     local props = sdk.get_managed_singleton("app.PropsManager")
     local go = props and props:call("get_Player")
-    if not go then player = nil return end
+    -- While loading, this can be a destroyed object. Calls on it throw in the engine.
+    if not go or not go:call("get_Valid") then player = nil return end
     if player and player.go == go then return end
     player = nil
 
@@ -169,11 +238,16 @@ local function resolve_player()
             local container = c:call("get_playerContainer")
             local damage = container and container:call("get_damageController")
             if not damage then return end -- still being set up, retry next frame
+            local folder = go:call("get_Folder")
+            local can_damage = damage:get_field("CanDamageEvaluatorList")
             player = {
                 go = go,
+                -- Chris from the Mercenaries, played in the story
+                merc_chris = folder ~= nil and folder:call("get_Path"):find("trainer_mercchris", 1, true) ~= nil,
                 container = container,
                 damage = damage,
                 damage_addr = damage:get_address(),
+                can_damage_addr = can_damage and can_damage:get_address(),
                 order = container:call("get_characterOrder"),
                 status = container:call("get_characterStatus"),
                 inventory = container:call("get_inventory"),
@@ -220,34 +294,48 @@ local function store_this(args)
     thread.get_hook_storage().this = sdk.to_int64(args[2])
 end
 
-local function is_player_controller()
-    return player ~= nil and thread.get_hook_storage().this == player.damage_addr
-end
-
 -- NOTE: a post hook that returns nil makes the game see 0, so always return.
 local FALSE, TRUE = sdk.to_ptr(0), sdk.to_ptr(1)
 
-hook("app.DamageController", "canSubHealth", store_this, function(ret)
-    if cfg.god_mode and is_player_controller() then return FALSE end
+-- createDamageRecord turns one hit into lost health. canDamage, calcDamage, canSubHealth and
+-- canDie are compiled into it, so hooks on those never run. Returning no record is what it does
+-- itself for a hit that must not count.
+hook("app.DamageController", "createDamageRecord", function(args)
+    local storage = thread.get_hook_storage()
+    local this = sdk.to_int64(args[2])
+    local hits_player = player ~= nil and this == player.damage_addr
+    if hits_player and cfg.no_hit_reaction then
+        storage.ignored = true
+        return sdk.PreHookResult.SKIP_ORIGINAL
+    end
+    if not hits_player and not enemy_damage[this] then return end
+    if not hits_player then storage.enemy = sdk.to_managed_object(args[2]) end
+    local info = sdk.to_managed_object(args[3])
+    local damage = info and info:get_field("Damage") or 0.0
+    if damage <= 0.0 then return end
+    local wanted = damage * abilities.rate(hits_player, info, damage)
+    if not hits_player then wanted = cfg.one_hit_kill and 1000000.0 or wanted * cfg.damage_mult end
+    if wanted ~= damage then
+        info:set_field("Damage", wanted)
+        storage.info, storage.damage = info, damage
+    end
+end, function(ret)
+    local storage = thread.get_hook_storage()
+    if storage.ignored then return FALSE end
+    -- The game reads the hit again afterwards, and may use the object for another one.
+    if storage.info then storage.info:set_field("Damage", storage.damage) end
+    if storage.enemy and sdk.to_int64(ret) ~= 0 then abilities.hit(ret) end
     return ret
 end)
 
-hook("app.DamageController", "canDie", store_this, function(ret)
-    if cfg.god_mode and is_player_controller() then return FALSE end
+-- Asked with one of three lists: may this hit count, may it take health, may it kill.
+hook("app.DamageController", "checkEvaluationList", function(args)
+    thread.get_hook_storage().refused = cfg.god_mode and player ~= nil
+        and sdk.to_int64(args[2]) == player.damage_addr
+        and sdk.to_int64(args[4]) ~= player.can_damage_addr
+end, function(ret)
+    if thread.get_hook_storage().refused then return FALSE end
     return ret
-end)
-
-hook("app.DamageController", "canDamage", store_this, function(ret)
-    if cfg.no_hit_reaction and is_player_controller() then return FALSE end
-    return ret
-end)
-
-hook("app.DamageController", "calcDamage", store_this, function(ret)
-    if not cfg.one_hit_kill and cfg.damage_mult == 1.0 then return ret end
-    if not enemy_damage[thread.get_hook_storage().this] then return ret end
-    local damage = sdk.to_float(ret)
-    if damage <= 0 then return ret end
-    return sdk.float_to_ptr(cfg.one_hit_kill and 1000000.0 or damage * cfg.damage_mult)
 end)
 
 -- The game's own infinite ammo check...
@@ -345,6 +433,270 @@ local function update_fire_rate()
     try_call(last_shot.player_gun, "set_isAttackAccepted", true)
 end
 
+---------------------------------------------------------------- play as
+-- The game keeps the folder with a chapter's player in SceneActiveController.Scenes
+-- under "Player". startPlayer activates it, then the loading screen waits for it.
+-- Our copy of the Blank scene, unused on PC, lists the other characters as inactive
+-- folders (tools/make_player_scenes.py). Before startPlayer runs, one takes that place.
+local CHARACTERS = {
+    { "Ethan (normal)" },
+    { "Chris (story)", "chris" },
+    { "Chris (Mercenaries)", "mercchris" },
+    { "Heisenberg", "heisenberg" },
+    { "Lady Dimitrescu", "dimitrescu" },
+}
+local CHARACTER_LABELS = {}
+for i, c in ipairs(CHARACTERS) do CHARACTER_LABELS[i] = c[1] end
+local INDEX_WAIT, LOAD_WAIT = 10, 60 -- seconds until the usual character loads instead
+
+local swap = nil          -- { sac, addr, original, folder, name, leaving, deadline } from startPlayer until loaded
+local unloading = false   -- our characters were told to go with the chapter
+local loading = nil       -- { chapter, chris }: whose data the player being loaded needs
+local swap_files = nil    -- are the scenes there? nil until checked
+local check_until = nil   -- set while the menu waits for that answer
+
+local function blank_folder()
+    local scene = sdk.find_type_definition("via.SceneManager"):get_method("get_MainScene"):call(nil)
+    return scene and scene:call("findFolder", "Blank")
+end
+
+-- -> folder, or nil and whether it is worth asking again later
+local function character_folder(name)
+    local blank = blank_folder()
+    if not blank then return nil, false end
+    if not blank:call("get_Active") then
+        if not blank:call("get_Activating") then blank:call("activate(System.Boolean)", false) end
+        return nil, true
+    end
+    local folder = blank:call("get_Child")
+    while folder do
+        if folder:call("get_Name") == name then
+            return folder:call("get_Exist") and folder or nil, false
+        end
+        folder = folder:call("get_Next")
+    end
+    return nil, false
+end
+
+-- Changing the view or the chapter unloads the chapter's folder with its player in it. Our
+-- characters are not in there, so the last one can be left standing around.
+-- -> true while another one than "keep" is still loaded
+local function others_loaded(keep, stop)
+    local blank = blank_folder()
+    if not blank or not blank:call("get_Active") then return false end
+    local loaded = false
+    local folder = blank:call("get_Child")
+    while folder do
+        local name = folder:call("get_Name")
+        if name ~= keep and name:find("^trainer_") and folder:call("get_Active") then
+            if stop then folder:call("deactivate") end
+            loaded = true
+        end
+        folder = folder:call("get_Next")
+    end
+    return loaded
+end
+
+local function chapter_of(folder)
+    return folder:call("get_Name"):lower():match("^(c%d+[_%d]*)_player$")
+end
+
+-- Loading a save in the same chapter keeps the controller, and with it the folder put
+-- there by the last swap. The usual one is still next to the controller, where the game
+-- itself found it.
+local function usual_player(sac, current)
+    if chapter_of(current) then return current end
+    local parent = sac:call("get_GameObject"):call("get_Folder")
+    local folder = parent and parent:call("get_Child")
+    while folder do
+        if chapter_of(folder) then return folder end
+        folder = folder:call("get_Next")
+    end
+    return nil
+end
+
+local function swap_name(original)
+    local character = CHARACTERS[cfg.character]
+    local chapter = chapter_of(original)
+    if not character or not character[2] or not chapter then return nil end
+    if chapter ~= "c02" and not cfg.character_all then return nil end
+    if chapter == "c03_1" and character[2] == "chris" then return nil end
+    local third_person = original:call("get_Path"):find("TPS") and "_tps" or ""
+    return "trainer_" .. character[2] .. "_" .. chapter .. third_person
+end
+
+-- Puts the usual character back, and says why.
+local function swap_failed(why)
+    last_error = "play as: " .. why
+    log.error("[re8_trainer] " .. last_error)
+    local s = swap
+    s.name = nil
+    if loading then loading.chris = false end
+    if s.folder then
+        s.folder:call("deactivate")
+        s.sac:get_field("Scenes"):call("set_Item", "Player", s.original)
+    end
+end
+
+-- true when startPlayer has to wait
+-- Game data files. create_userdata returns at once with an empty object, and the game fills it
+-- in the background. get() returns nil until its list has something in it.
+local files = {}
+function files.get(type_name, path, list)
+    local file = files[path]
+    if not file then
+        local object = sdk.create_userdata(type_name, path)
+        file = { object = object and object:add_ref(), deadline = os.clock() + INDEX_WAIT }
+        files[path] = file
+    end
+    if file.ready then return file.object end
+    local content = file.object and file.object:get_field(list)
+    file.ready = content ~= nil and content:call("get_Count") > 0
+    if file.ready then return file.object end
+    if not file.failed and os.clock() > file.deadline then
+        file.failed = true
+        last_error = "file did not load: " .. path
+        log.error("[re8_trainer] " .. last_error)
+    end
+    return nil
+end
+
+-- Mercenaries Chris creates the bar for his Onslaught gauge when he loads, and without the bar
+-- Onslaught fails. The story does not know that bar until this list is registered.
+function files.gauge_bar_ready()
+    local manager = sdk.get_managed_singleton("app.GUIManager")
+    local bar = manager:call("findGUIData", 0xE2E93FE2) -- app.GUIName.RogueAwakeningGauge
+    if not bar then
+        local holder = files.get("app.GUIPrefabHolder",
+            "_GE/GameFlow/Mercenaries/System/UserData/GUIPrefabHolderRogueGE.user", "Units")
+        if not holder then return false end
+        manager:call("register(app.GUIPrefabHolder)", holder)
+        bar = manager:call("findGUIData", 0xE2E93FE2)
+        if not bar then error("the Onslaught bar is not in its file") end
+    end
+    local prefab = bar:call("get_prefab")
+    if prefab:call("get_Ready") then return true end
+    prefab:call("set_Standby", true)
+    return false
+end
+
+local function prepare_swap(sac)
+    local addr = sac:get_address()
+    if not swap or swap.addr ~= addr then
+        local scenes = sac:get_field("Scenes")
+        if not scenes or not scenes:call("ContainsKey", "Player") then return false end
+        local current = scenes:call("get_Item", "Player")
+        local original = current and usual_player(sac, current)
+        if not original then return false end
+        if original ~= current then scenes:call("set_Item", "Player", original) end
+        local name = swap_name(original)
+        -- Both versions of Chris have the same player ID, so both read his saved data.
+        loading = { chapter = chapter_of(original), chris = name ~= nil and name:find("^trainer_%a*chris_") ~= nil }
+        swap = { sac = sac, addr = addr, original = original, name = name, deadline = os.clock() + INDEX_WAIT }
+        -- After unloading, even the same character has to be gone before it loads again.
+        swap.keep = not unloading and name or nil
+        swap.leaving = others_loaded(swap.keep, true)
+        unloading = false
+    end
+    if swap.leaving then
+        if others_loaded(swap.keep) and os.clock() < swap.deadline then return true end
+        swap.leaving, swap.deadline = false, os.clock() + INDEX_WAIT
+    end
+    if not swap.name or swap.folder then return false end
+    if swap.name:find("mercchris", 1, true) and not swap.bar_done then
+        local ok, ready = pcall(files.gauge_bar_ready)
+        if ok and not ready and os.clock() < swap.deadline then return true end
+        if not ok or not ready then
+            last_error = "no Onslaught bar: " .. (ok and "it did not load" or tostring(ready))
+            log.error("[re8_trainer] " .. last_error)
+        end
+        swap.bar_done, swap.deadline = true, os.clock() + INDEX_WAIT
+    end
+    local folder, wait = character_folder(swap.name)
+    if wait and os.clock() < swap.deadline then return true end
+    swap_files = folder ~= nil
+    if not folder then swap_failed("character files not found, loading the usual character") return false end
+    sac:get_field("Scenes"):call("set_Item", "Player", folder)
+    swap.folder, swap.deadline = folder, os.clock() + LOAD_WAIT
+    return false
+end
+
+hook("app.SceneActiveController", "startPlayer", function(args)
+    local sac = sdk.to_managed_object(args[2])
+    local ok, wait = pcall(prepare_swap, sac)
+    if ok and wait then return sdk.PreHookResult.SKIP_ORIGINAL end
+    if not ok then
+        last_error = "play as: " .. tostring(wait)
+        log.error("[re8_trainer] " .. last_error)
+        swap = nil
+    end
+end, function(ret) return ret end)
+
+-- The main menu has no player to load, so the character has to go together with the chapter.
+-- These run when the game is about to unload it.
+local function unload_characters()
+    guarded("play as, unloading", function()
+        swap = nil
+        if others_loaded(nil, true) then unloading = true end
+    end)
+end
+
+hook("app.SceneTransitionManager", "deleteAllScene", unload_characters, function(ret) return ret end)
+hook("app.GlobalService", "msgPreChangeViewDeactivateWorkFolder", unload_characters, function(ret) return ret end)
+
+-- Saves keep position, camera, weapon and health twice: for Ethan, and for Chris
+-- ("Pl2000"). The game reads the one that belongs to the character, which is empty when
+-- the save was made with the other. The character in the save decides which one is copied.
+-- Set both just before the game copies the saved data.
+local PL1000, PL2000 = 0x70F86523, 0x460AEF10
+
+local function share_saved_player(info)
+    if not loading or not info then return end
+    local saved_by_chris = info:call("get_savePlayerID") == PL2000
+    if loading.chris and not saved_by_chris then
+        info:call("set_savePositionPl2000", info:call("get_savePosition"))
+        info:call("set_saveCameraDirPl2000", info:call("get_saveCameraDir"))
+        info:call("set_saveEquipWpRightIDPl2000", info:call("get_saveEquipWpRightID"))
+        info:call("set_saveHealthPl2000", info:call("get_saveHealth"))
+        -- Without this the game copies only Ethan's values, and Chris starts at 0, 0, 0.
+        info:call("set_savePlayerID", PL2000)
+    elseif saved_by_chris and not loading.chris and (loading.chapter == "c01" or loading.chapter == "c02") then
+        -- Chris is never in these chapters by himself, so the save was made with "Play as".
+        info:call("set_savePosition", info:call("get_savePositionPl2000"))
+        info:call("set_saveCameraDir", info:call("get_saveCameraDirPl2000"))
+        info:call("set_saveEquipWpRightID", info:call("get_saveEquipWpRightIDPl2000"))
+        info:call("set_saveHealth", info:call("get_saveHealthPl2000"))
+        info:call("set_savePlayerID", PL1000)
+    end
+end
+
+hook("app.PlayerInfoProxy", "ProxyToProxy", function(args)
+    guarded("play as, saved data", share_saved_player, sdk.to_managed_object(args[3]))
+end, function(ret) return ret end)
+
+local function update_swap()
+    if check_until then
+        local folder, wait = character_folder("trainer_chris_c02")
+        if not wait or os.clock() > check_until then swap_files, check_until = folder ~= nil, nil end
+    end
+    if not swap then return end
+    if swap.leaving or (swap.name and not swap.folder) then
+        swap.sac:call("startPlayer") -- the hook above decides whether it goes through now
+    elseif not swap.folder or swap.folder:call("get_Active") then
+        swap = nil
+    elseif os.clock() > swap.deadline then
+        swap_failed("the character did not load, loading the usual one")
+        swap.sac:call("startPlayer")
+        swap = nil
+    end
+end
+
+local function choose_character(index)
+    cfg.character = index
+    save_cfg()
+    if CHARACTERS[index][2] then swap_files, check_until = nil, os.clock() + INDEX_WAIT end
+end
+
 ---------------------------------------------------------------- The Mercenaries
 local MAX_SCORE = 9999999
 local merc_remain = nil -- time left at the last check
@@ -352,6 +704,129 @@ local merc_remain = nil -- time left at the last check
 local function merc_manager(getter)
     local manager = sdk.find_type_definition("app.MercenariesUtility"):get_method(getter):call(nil)
     return manager and manager:call("get_Valid") and manager or nil
+end
+
+-- An ability is a list of effects, built by the game from the file the mode uses. The effects
+-- need nothing else from the mode, so they also work in the story. Building them directly
+-- instead of through MercenariesAbilityContainer keeps them out of the player's records.
+-- Returns nil while the file is loading.
+function abilities.build(hash)
+    if not abilities.builder then
+        local data = files.get("app.AbilityParamUserData",
+            "_GE/GameFlow/Mercenaries/Ability/UserData/GEAbilityParamUserData.user", "abilityDatas")
+        if not data then return nil end
+        abilities.container = sdk.create_instance("app.MercenariesAbilityParamContainer", true):add_ref()
+        abilities.container:set_field("Data", data)
+        abilities.builder = sdk.create_instance("app.GEAbilityBuilder", true):add_ref()
+    end
+    local data = abilities.container:call("findAbilityData", hash)
+    if not data then error("unknown ability " .. hash) end
+    local elements = {}
+    each(abilities.builder:call("createElementList", data, abilities.container), function(element)
+        elements[#elements + 1] = element:add_ref()
+    end)
+    return elements
+end
+
+-- Same rule as for targeting: do not repeat an error that may come from inside the engine.
+function abilities.guarded(fn, ...)
+    if abilities.stopped then return nil end
+    local ok, res = pcall(fn, ...)
+    if ok then return res end
+    abilities.stopped = true
+    abilities.enemy, abilities.own, abilities.damaged, abilities.dead = nil, nil, nil, nil
+    last_error = "abilities: " .. tostring(res)
+    log.error("[re8_trainer] " .. last_error)
+    return nil
+end
+
+function abilities.of_type(type_name)
+    local found = {}
+    for _, elements in pairs(abilities.active) do
+        for _, element in ipairs(elements) do
+            if element:get_type_definition():is_a(type_name) then found[#found + 1] = element end
+        end
+    end
+    return found[1] and found or nil
+end
+
+function abilities.end_all(elements)
+    for _, element in ipairs(elements) do element:call("onDestroy") end
+end
+
+function abilities.sync()
+    if player ~= abilities.player then
+        -- The old player object is gone, and what the abilities had set with it.
+        abilities.player, abilities.active = nil, {}
+        abilities.enemy, abilities.own, abilities.damaged, abilities.dead = nil, nil, nil, nil
+        -- The effects ask for the player this way, and do nothing when it is too early.
+        if not player or not sdk.find_type_definition("app.PlayerUtility"):get_method("getPlayerStatus"):call(nil) then
+            return
+        end
+        abilities.player = player
+        abilities.in_mode = merc_manager("get_CacheAbilityManager") ~= nil -- has its own
+    end
+    if not player or abilities.in_mode then return end
+
+    local changed = false
+    for _, card in ipairs(abilities.cards) do
+        local usable = not card.status or player.status:get_type_definition():is_a(card.status)
+        for _, a in ipairs(card.list) do
+            local key, elements = a[1], abilities.active[a[1]]
+            if usable and cfg[key] and not elements then
+                elements = abilities.build(a[2])
+                for _, element in ipairs(elements or {}) do
+                    if element:get_type_definition():is_a("app.ImmediatelyAbilityElement") then
+                        element:call("set_isActive", true)
+                        element:call("startImmediately")
+                    end
+                end
+                abilities.active[key] = elements
+                changed = elements ~= nil or changed
+            elseif elements and not cfg[key] then
+                abilities.active[key] = nil
+                abilities.end_all(elements)
+                changed = true
+            end
+        end
+    end
+    if changed then
+        abilities.enemy = abilities.of_type("app.DamageAdjustAbilityElement")
+        abilities.own = abilities.of_type("app.PlayerDamageAdjustAbilityElement")
+        abilities.damaged = abilities.of_type("app.OnDamageAbilityElement")
+        abilities.dead = abilities.of_type("app.OnDeadAbilityElement")
+    end
+
+    if cfg.onslaught_ready and player.status:get_type_definition():is_a("app.PlayerStatusPl2001") then
+        local gauge = player.status:call("get_gaugeSystem")
+        if gauge and not gauge:get_field("IsUsingGauge") then
+            local full = gauge:get_field("MaxGaugeUpperLimit")
+            if gauge:get_field("CurrentGaugeValue") < full then gauge:call("addGaugeValue", full) end
+        end
+    end
+end
+
+-- What a hit is multiplied by.
+function abilities.rate(hits_player, info, damage)
+    local list = hits_player and abilities.own or not hits_player and abilities.enemy or nil
+    if not list then return 1.0 end
+    local method = hits_player and "adjustPlayerDamage" or "adjustDamage"
+    return abilities.guarded(function()
+        local rate = 1.0
+        for _, element in ipairs(list) do rate = rate * element:call(method, info, damage) end
+        return rate
+    end) or 1.0
+end
+
+-- An enemy lost health, and maybe its life.
+function abilities.hit(ret)
+    if not abilities.damaged and not abilities.dead then return end
+    abilities.guarded(function()
+        local record = sdk.to_managed_object(ret)
+        for _, element in ipairs(abilities.damaged or {}) do element:call("startAbilityOnEnemyDamage", record) end
+        if not abilities.dead or not thread.get_hook_storage().enemy:call("get_isDead") then return end
+        for _, element in ipairs(abilities.dead or {}) do element:call("startAbilityOnEnemyDead", record) end
+    end)
 end
 
 local function add_merc_time(seconds)
@@ -1106,6 +1581,20 @@ local function buy_baggage(deadline)
     last_message = "Inventory space increased"
 end
 
+-- Only characters with upgrade levels can be asked about them. For the others the game's
+-- lists are empty and isApplyCustomize throws.
+local function has_boosts()
+    if not player.order or not player.status then return false end
+    local core = player.container:call("get_characterCore")
+    local work = core and core:call("get_customizeWork")
+    if not work then return false end
+    for _, name in ipairs({ "healthCustomWork", "guardCustomWork", "agilityCustomWork" }) do
+        local levels = work:get_field(name)
+        if not levels or levels:call("get_Count") == 0 then return false end
+    end
+    return true
+end
+
 local function refresh_view()
     local v = { items = {}, guns = {} }
     if player then
@@ -1113,7 +1602,7 @@ local function refresh_view()
         v.weapons = player.weapons
         v.health = player.damage:call("get_health")
         v.max_health = player.damage:call("get_maxHealth")
-        if player.order and player.status then
+        if has_boosts() then
             v.boosts = {}
             for i, boost in ipairs(BOOSTS) do
                 v.boosts[i] = player.status:call("isApplyCustomize", boost[2])
@@ -1451,13 +1940,53 @@ local function update_triggerbot()
     end
 end
 
+-- Mercenaries Chris has no command to use a healing item or to zoom a scope. Give him Ethan's.
+-- They belong to this player object, so there is nothing to undo. He has no block either: its
+-- key is his left hook, as in The Mercenaries.
+-- On a controller the hook and healing are the same button. Healing goes first when he is hurt.
+local function update_buttons()
+    if not player or not player.merc_chris then return end
+    local updater = player.container:call("get_inputUpdater")
+    if not updater then return end
+    local buttons = player.buttons
+    if not buttons then
+        local to_id = sdk.find_type_definition("app.Input.InputUpdater"):get_method("inputNameToId")
+        local hook_id = to_id:call(nil, "JubAttackTriggr") -- sic
+        if not updater:call("getInputInfoGroup", hook_id) then return end -- not set up yet
+        local heal_id, missing = to_id:call(nil, "QuickUseItem"), {}
+        for _, id in ipairs({ heal_id, to_id:call(nil, "SniperZoom") }) do
+            missing[id] = not updater:call("getInputInfoGroup", id)
+        end
+        if missing[heal_id] then
+            local file = files.get("app.Input.InputUserData",
+                "Character/ch/Prefab/pl/pl1000/UserData/Command/PlayerCommand.user", "InputList")
+            if not file then return end -- still loading
+            each(file:get_field("InputList"), function(command)
+                local wanted = false
+                each(command:get_field("Names"), function(name)
+                    wanted = wanted or missing[to_id:call(nil, name)] == true
+                end)
+                if wanted then updater:call("registerCommand", command, 1000) end
+            end)
+        end
+        buttons = { hook = hook_id, heal = updater:call("getInputInfoGroup", heal_id) }
+        player.buttons = buttons
+    end
+    buttons.hurt = player.damage:call("get_health") < player.damage:call("get_maxHealth")
+        and player.inventory ~= nil and player.inventory:call("hasItem", 1429493426, true, false) -- first aid med
+end
+
 -- PlayerComponent.isInputAttack and isInputAttackDown check everything that forbids firing
 -- before they ask this, so the game's own rules, fire rate and ammo use still apply.
 hook("app.Input.InputUpdater", "isRequested", function(args)
-    thread.get_hook_storage().fire = trigger ~= nil and trigger.pressed
-        and fire_ids[sdk.to_int64(args[3]) & 0xFFFFFFFF] == true
+    local storage, id = thread.get_hook_storage(), sdk.to_int64(args[3]) & 0xFFFFFFFF
+    local buttons = player and player.buttons
+    storage.heal = buttons and buttons.hurt and id == buttons.hook and buttons.heal or nil
+    storage.fire = trigger ~= nil and trigger.pressed and fire_ids[id] == true
 end, function(ret)
-    if thread.get_hook_storage().fire then return TRUE end
+    local storage = thread.get_hook_storage()
+    if storage.fire then return TRUE end
+    if storage.heal and storage.heal:get_field("IsRequested") then return FALSE end
     return ret
 end)
 
@@ -1599,10 +2128,12 @@ end
 
 re.on_pre_application_entry("UpdateBehavior", function()
     guarded("player", resolve_player)
+    guarded("play as", update_swap)
     guarded("speed", apply_speeds)
     guarded("open menu", update_open_menu)
     guarded("fire rate", update_fire_rate)
     guarded("mercenaries", update_mercenaries)
+    abilities.guarded(abilities.sync)
 
     local now = os.clock()
     if now >= next_slow_tick then
@@ -1614,6 +2145,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
 
     targeting("aimbot", update_aimbot)
     targeting("triggerbot", update_triggerbot)
+    guarded("buttons", update_buttons)
     targeting("visibility", update_visibility)
 
     if #jobs > 0 then
@@ -1626,6 +2158,9 @@ end)
 
 re.on_script_reset(function()
     pcall(unfreeze_all)
+    if player and player == abilities.player then
+        for _, elements in pairs(abilities.active) do pcall(abilities.end_all, elements) end
+    end
     if open_menu then pcall(set_pause, false) end
     if speed_applied and player then try_call(player.order, "setMoveSpeedRate", 1.0) end
     if game_speed_applied then
@@ -2005,9 +2540,22 @@ local function page_player()
         ui.multiplier("Move speed", "move_speed", 0.5, 4.0)
         ui.multiplier("Game speed", "game_speed", 0.1, 3.0)
     end)
-    if not view.boosts then return end
+    ui.card("Play as", function()
+        local changed, index = ui.combo("Character", cfg.character, CHARACTER_LABELS)
+        if changed then choose_character(index) end
+        if not (CHARACTERS[cfg.character] or {})[2] then return end
+        ui.toggle("Whole story", "character_all",
+            "Also the prologue, Chris's section and the ending. Scripted scenes there may get stuck.")
+        if swap_files == false then
+            ui.note("Character files not found. In REFramework, open LooseFileLoader, turn on Enable "
+                .. "and restart the game.", COLOR.bright)
+        else
+            ui.note("Starts the next time you load a save. Experimental: back up your save first.")
+        end
+    end)
+    if not view.boosts and not view.baggage then return end
     ui.card("Duke's upgrades", function()
-        for i, boost in ipairs(BOOSTS) do
+        for i, boost in ipairs(view.boosts and BOOSTS or {}) do
             ui.label(boost[1], ui.avail() - ui.px(110), view.boosts[i] and COLOR.dim or nil)
             if view.boosts[i] then
                 ui.value("Unlocked", COLOR.gold)
@@ -2040,6 +2588,37 @@ local function page_combat()
         if changed then freeze_enemies = v end
         ui.multiplier("Damage dealt", "damage_mult", 0.1, 20.0)
     end)
+end
+
+function abilities.page()
+    if abilities.stopped then
+        ui.card("Stopped", function()
+            ui.note("Abilities stopped after an error, see Status.", COLOR.bright)
+            ui.note("Save, then restart the game before using them again.")
+        end)
+    end
+    local own = false
+    for _, card in ipairs(abilities.cards) do
+        if not card.character or card.character == cfg.character then
+            own = own or card.character ~= nil
+            ui.card(card.title, function()
+                if not card.character then
+                    ui.note("The abilities from The Mercenaries, for the story. That mode ignores these switches.")
+                elseif card.status == "app.PlayerStatusPl2001" then
+                    ui.note("Default keys: Space for the left hook, middle mouse for the straight punch, "
+                        .. "left Alt for Onslaught once its gauge is full. Load a save after picking him, or the gauge is missing.")
+                    ui.toggle("Onslaught always ready", "onslaught_ready", "Keeps the gauge full.")
+                end
+                for _, a in ipairs(card.list) do ui.toggle(a[3], a[1], a[4]) end
+            end)
+        end
+    end
+    if not own then
+        ui.card("Character abilities", function()
+            ui.note("Mercenaries Chris, Heisenberg and Lady Dimitrescu have their own. They show up here "
+                .. "after picking one under Player, Play as.")
+        end)
+    end
 end
 
 local function page_targeting()
@@ -2256,6 +2835,7 @@ local PAGES = {
     { "Player", page_player, { "god_mode", "no_hit_reaction", "move_speed", "game_speed" } },
     { "Combat", page_combat,
         { "infinite_mag", "infinite_items", "no_recoil", "no_spread", "one_hit_kill", "damage_mult", "fire_rate" } },
+    { "Abilities", abilities.page, abilities.keys },
     { "ESP and aimbot", page_targeting, { "esp", "aimbot", "triggerbot" } },
     { "Weapons", page_weapons, {} },
     { "Items", page_items, { "free_craft" } },

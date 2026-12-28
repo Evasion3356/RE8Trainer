@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 DEFAULT = r"E:\SteamLibrary\steamapps\common\Resident Evil Village BIOHAZARD VILLAGE"
+ROOT = Path(__file__).resolve().parent
 SCRIPT = Path("reframework", "autorun", "re8_trainer.lua")
 
 game = Path(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("RE8_DIR", DEFAULT))
@@ -18,5 +19,9 @@ if not (game / "re8.exe").exists():
 if not (game / "dinput8.dll").exists():
     sys.exit(f"REFramework (dinput8.dll) is not installed in {game}")
 (game / SCRIPT).parent.mkdir(parents=True, exist_ok=True)
-shutil.copyfile(Path(__file__).resolve().parent / SCRIPT, game / SCRIPT)
+shutil.copyfile(ROOT / SCRIPT, game / SCRIPT)
+for file in (ROOT / "natives").rglob("*.*.*"):  # the "Play as" characters
+    target = game / file.relative_to(ROOT)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(file, target)
 print(f"Deployed to {game / SCRIPT}")

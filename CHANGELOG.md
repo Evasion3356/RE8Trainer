@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fixed an error while the game is loading.
+- Fixed god mode, ignore hits, one-hit kills and the damage multiplier, which had no effect.
+- Abilities: 38 abilities from The Mercenaries for the story, and an Onslaught gauge that stays full for Mercenaries Chris.
+- Play as (experimental): play the story as Chris, Mercenaries Chris, Heisenberg or Lady Dimitrescu. Needs LooseFileLoader turned on in REFramework.
+
 ## 1.0.0 — 2026-12-27
 
 First version. Requires [REFramework](https://github.com/praydog/REFramework), which is not included.

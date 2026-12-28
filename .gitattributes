@@ -1,1 +1,4 @@
 * text=auto eol=lf
+*.scn.20 binary
+*.user.2 binary
+*.motfsm2.42 binary

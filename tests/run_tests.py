@@ -1,12 +1,16 @@
 """Runs the trainer against a mock engine on Lua 5.4, the version REFramework embeds.
 
     pip install lupa
-    python tests/run_tests.py [--sdk build/sdk.txt]
+    python tests/run_tests.py [--sdk build/sdk.txt [--exe <re8.exe>]]
 
 --sdk also checks that every game method the script calls by name exists in a dump
-made by tools/re8sdk.py. Do that after a game update.
+made by tools/re8sdk.py. --exe also checks that the game really calls every hooked method:
+the compiler may have built it into its callers, and then the hook never runs.
+Do both after a game update.
 """
 import argparse
+import contextlib
+import io
 import re
 import sys
 from pathlib import Path
@@ -18,6 +22,7 @@ SCRIPT = ROOT / "reframework" / "autorun" / "re8_trainer.lua"
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--sdk", type=Path)
+parser.add_argument("--exe", type=Path)
 args = parser.parse_args()
 failed = False
 
@@ -49,6 +54,27 @@ if args.sdk:
     unsafe = sorted(n for n in called if n in by_ref and n not in by_value)
     print(f"calls with ref parameters: {unsafe or 'none'}")
     failed |= bool(unsafe)
+
+if args.sdk and args.exe:
+    sys.path.insert(0, str(ROOT / "tools"))
+    from re8sdk import Exe
+
+    exe, unused = Exe(args.exe), []
+    virtual, type_name = set(), None
+    for line in args.sdk.read_text(encoding="utf-8").splitlines():
+        if line.startswith("T "):
+            type_name = line.split()[1]
+        elif line.startswith("  M virtual "):
+            virtual.add(f"{type_name}::{re.search(r'([^ ]+)[(]', line)[1]}")
+    hooked = {f"{t}::{m}" for t, m in re.findall(r'\bhook\("(app[^"]*[^".])", "(\w+)', source)}
+    for name in sorted(hooked - virtual):  # virtual methods are called through a table
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            exe.callers(name)
+        if not re.search(r"^ {4}", out.getvalue(), re.M):
+            unused.append(name)
+    print(f"{len(hooked)} methods hooked by name, never called: {unused or 'none'}")
+    failed |= bool(unused)
 
 print("FAILED" if failed else "All tests passed")
 sys.exit(failed)

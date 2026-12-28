@@ -18,8 +18,9 @@ Settings are saved in `reframework/data/re8_trainer.json`.
 
 | Page | Options |
 |---|---|
-| Player | God mode, ignore hits, heal, save/load position, move speed, game speed, the Duke's permanent boosts and extra inventory space |
+| Player | God mode, ignore hits, heal, save/load position, move speed, game speed, the Duke's permanent boosts and extra inventory space, play the story as another character |
 | Combat | No reload, unlimited items and reserve ammo, no recoil, no spread, one-hit kills, damage multiplier, fire rate, freeze enemies |
+| Abilities | The Mercenaries' abilities in the story, such as Blade Master, Magic Magazine or Gruesome Gourmet |
 | ESP and aimbot | Boxes, names, distance, health and lines for enemies, colored by whether they are in the open. Aimbot with aim point, area, smoothing and a line-of-sight check. Triggerbot that fires when an enemy is under the crosshair |
 | Weapons | Add weapons, change upgrades, add or remove attachments |
 | Items | Add items, edit stacks, discard items, craft without materials, add all crafting recipes |
@@ -31,6 +32,21 @@ Settings are saved in `reframework/data/re8_trainer.json`.
 The number next to a page counts its active options.
 
 Default hotkeys, on the numpad: **1** god mode, **2** no reload, **3** unlimited items, **4** one-hit kills, **5** freeze enemies, **6** heal, **7** save position, **8** load position, **9** ESP, **0** aimbot, **.** triggerbot.
+
+## Play as someone else (experimental)
+
+**Player → Play as** lets you play the story as Chris, Mercenaries Chris, Heisenberg or Lady Dimitrescu. It is new and barely tested.
+
+1. In REFramework, open **LooseFileLoader**, turn on **Enable** and restart the game. This is needed once, so that the game sees the `natives` folder from the zip.
+2. Back up your save, pick a character, then load a save.
+
+It covers the village up to Heisenberg. "Whole story" adds the prologue, Chris's section and the ending. Cutscenes still show Ethan, and scripted moments made for him may get stuck. The Mercenaries characters are always in first person. If a character does not load, the usual one does.
+
+Mercenaries Chris punches instead of blocking, as in his own mode: **Space** is the left hook, **middle mouse** the straight punch, and **left Alt** starts Onslaught when its gauge is full. These are the default keys. On a controller the hook and healing share a button: he heals when hurt and carrying a First Aid Med, and punches otherwise.
+
+## Abilities
+
+**Abilities** has 14 abilities that work for everyone, plus eight each for Mercenaries Chris, Heisenberg and Lady Dimitrescu, shown when you pick that character. They have the same names and strength as in The Mercenaries, and are new and untested in play. Left out, because they need parts only that mode has: All Brawn, Healthy, Agile, Lightning Speed, Assassination Dash, Slow Motion, Corpse Combustor and Super Guard. For speed, use the move speed slider.
 
 ## Good to know
 
@@ -51,6 +67,7 @@ Default hotkeys, on the numpad: **1** god mode, **2** no reload, **3** unlimited
 ```
 pip install lupa capstone numpy
 python tests/run_tests.py     # tests against a mock engine
+python tests/test_player_scenes.py
 python deploy.py              # copy the script into the game folder
 python make_release.py        # build RE8Trainer.zip
 ```

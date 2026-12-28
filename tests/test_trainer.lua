@@ -20,12 +20,15 @@ items=list{obj("i",{get_work=work}),obj("k",{get_work=key})}
 FOUND=items
 BAGS,LEVEL,BOOST=0,1,{}
 inv=obj("inv",{getTotalStackSize=function() return BAGS end,addExtendLevel=function() LEVEL=LEVEL+1 end,get_extendLevel=function() return obj("lv",{get_value=LEVEL}) end,get_money=100,get_items=items,addMoney=function(n) MONEY=n end,findItems=function() return FOUND end})
-pd=obj("pd",{get_health=50.0,get_maxHealth=100.0,recoveryHealthAll=function(n) HEAL=n end})
-ed=obj("ed"); order=obj("order",{customLevelUp=function(h) UPS=(UPS or 0)+1 if not NOBOOST then BOOST[h]=true end end,setMoveSpeedRate=function(n) SPEED=n end}); status=obj("status",{isApplyCustomize=function(h) return BOOST[h]==true end,get_isInShop=function() return SHOP end})
-cont=obj("cont",{get_damageController=pd,get_characterOrder=order,get_characterStatus=status,get_inventory=inv})
+CANDAMAGE=obj("list")
+pd=obj("pd",{get_health=50.0,get_maxHealth=100.0,recoveryHealthAll=function(n) HEAL=n end},{CanDamageEvaluatorList=CANDAMAGE})
+ed=obj("ed"); order=obj("order",{customLevelUp=function(h) UPS=(UPS or 0)+1 if not NOBOOST then BOOST[h]=true end end,setMoveSpeedRate=function(n) SPEED=n end}); status=obj("status",{isApplyCustomize=function(h) assert(LEVELS>0,"no upgrade levels") return BOOST[h]==true end,get_isInShop=function() return SHOP end})
+LEVELS=3
+custom=obj("custom") custom.get_field=function() return obj("levels",{get_Count=LEVELS}) end
+cont=obj("cont",{get_characterCore=obj("core",{get_customizeWork=custom}),get_damageController=pd,get_characterOrder=order,get_characterStatus=status,get_inventory=inv})
 upd=obj("upd",{get_playerContainer=cont},{isa="app.PlayerUpdaterBase"})
 tr=obj("tr",{get_Position="POS",set_Position=function(p) POS=p end}); cc=obj("cc",{warp=function() WARP=true end})
-go=obj("go",{get_Components={get_elements=function() return {obj("x"),upd} end},get_Transform=tr,["getComponent(System.Type)"]=cc})
+go=obj("go",{get_Valid=function() return GOVALID~=false end,get_Components=function() assert(GOVALID~=false,"destroyed object") return {get_elements=function() return {obj("x"),upd} end} end,get_Transform=tr,["getComponent(System.Type)"]=cc})
 ego=obj("ego",{set_TimeScale=function(n) ETS=n end})
 en=obj("en",{getReferenceContainer=obj("new empty rc"),get_references=obj("rc",{get_damageController=ed}),get_GameObject=ego})
 S={["app.PropsManager"]=obj("pm",{get_Player=function() return PL and go end}),["app.EnemyManager"]=obj("em",{},{EnemyList=list{en}}),
@@ -65,7 +68,7 @@ imgui=setmetatable({ImGuiStyleVar={Alpha=0,FramePadding=11},get_window_draw_list
 dofile(SCRIPT)
 local T=0; os.clock=function() T=T+1 return T end
 tick=function() cbs.on_pre_application_entry() end; frame=function() cbs.on_frame() end
-PAGES={"Player","Combat","ESP and aimbot","Weapons","Items","Money and shop","Mercenaries","Hotkeys","Status"}
+PAGES={"Player","Combat","Abilities","ESP and aimbot","Weapons","Items","Money and shop","Mercenaries","Hotkeys","Status"}
 ui=function() cbs.on_draw_ui() for _,p in ipairs(PAGES) do NAV=p.."##nav" frame() end NAV=nil end
 local function set(l,v) CHECK={[l]=v} ui() CHECK={} end
 local function click(l) CLICK={[l]=true} ui() CLICK={} tick() end
@@ -73,11 +76,18 @@ local function tap(k) KEYS={[k]=true} frame() frame() KEYS={} frame() end
 local function eq(a,b,w) if a~=b then error(w..": got "..tostring(a).." want "..tostring(b),2) end print("ok  "..w) end
 tick() ui() eq(ERR,nil,"no player: no errors"); PL=true tick() ui()
 local r=function(v) return function() return v end end
-eq(fire("canSubHealth",{0,pd.addr},r(1)),1,"god off"); set("God mode",true)
-eq(fire("canSubHealth",{0,pd.addr},r(1)),0,"god on player"); eq(fire("canDie",{0,pd.addr},r(1)),0,"god no death"); eq(fire("canSubHealth",{0,ed.addr},r(1)),1,"enemy still damaged")
-eq(fire("canDamage",{0,pd.addr},r(1)),1,"hits register unless ignored")
-eq(fire("calcDamage",{0,ed.addr},r(10.0)),10.0,"dmg normal"); set("One-hit kills",true)
-eq(fire("calcDamage",{0,ed.addr},r(10.0)),1000000.0,"one hit"); eq(fire("calcDamage",{0,pd.addr},r(10.0)),10.0,"player dmg unscaled"); eq(fire("calcDamage",{0,ed.addr},r(0.0)),0.0,"zero stays zero")
+-- One hit, handled as createDamageRecord does it. Returns the damage the game used, or nil for no record.
+RECORD=obj("record")
+function hit(target,damage,after) local info=obj("info",{},{Damage=damage}) local args={0,target.addr,info.addr} st={}
+ local skip,seen=hooks.createDamageRecord[1](args) if skip~="skip" then seen=info:get_field("Damage") if after then after() end end
+ local ret=hooks.createDamageRecord[2](seen and RECORD.addr or 0) eq(info:get_field("Damage"),damage,"the hit keeps its own damage") eq(ret~=0,seen~=nil,"a record only for a hit that counts") return seen end
+function ask(target,list) st={} hooks.checkEvaluationList[1]({0,target.addr,0,list}) return hooks.checkEvaluationList[2](1) end
+for _,m in ipairs{"canDamage","calcDamage","canSubHealth","canDie"} do eq(hooks[m],nil,"the game never calls "..m) end
+eq(ask(pd,2),1,"god off"); set("God mode",true)
+eq(ask(pd,2),0,"god: no health lost or death"); eq(ask(pd,CANDAMAGE.addr),1,"god: hits still count"); eq(ask(ed,2),1,"enemy still damaged")
+eq(hit(pd,10.0),10.0,"hits register unless ignored")
+eq(hit(ed,10.0),10.0,"dmg normal"); set("One-hit kills",true)
+eq(hit(ed,10.0),1000000.0,"one hit"); eq(hit(pd,10.0),10.0,"player dmg unscaled"); eq(hit(ed,0.0),0.0,"zero stays zero")
 local exp=function() W.inc=W.inc-1 return 1 end
 fire("expendBullet",{0,gun.addr},exp) eq(W.inc,6,"mag consumed off"); set("No reload",true)
 eq(fire("expendBullet",{0,gun.addr},exp),1,"ret kept") eq(W.inc,6,"mag refunded"); eq(fire("get_isLoadNumInfinity",{0,gun.addr},r(0)),1,"inf flag")
@@ -359,4 +369,135 @@ ERR=nil ui() ui() eq(ERR,nil,"drawn pages: no errors") eq(drawn>100,true,"pages 
 local was=saved.god_mode click("God mode") eq(saved.god_mode,not was,"drawn switch toggles") click("God mode") eq(saved.god_mode,was,"and back")
 click("X##close") eq(saved.show_window,false,"window can be closed") drawn=0 ui() eq(drawn,0,"nothing drawn while closed")
 imgui=plain set("Show the trainer window",true) eq(saved.show_window,true,"window can be reopened") end
+-- Play as: folders are made active by hand, as the game does it over several frames.
+do local fd,real,now=sdk.find_type_definition,os.clock,1000 os.clock=function() return now end
+local function folder(name,path) local f={active=false,on=0} f.o=obj(name,{get_Name=name,get_Path=path or name,get_Active=function() return f.active end,get_Activating=false,get_Exist=function() return f.missing~=true end,
+ activate=function() f.on=f.on+1 end,["activate(System.Boolean)"]=function() f.on=f.on+1 end,deactivate=function() f.off=true end}) return f end
+local blank,a,b,home=folder("Blank"),folder("trainer_chris_c02"),folder("trainer_heisenberg_c02_tps"),folder("c02_Player","Chapter/Chapter2/c02_Player")
+blank.o.m.get_Child=function() return a.o end a.o.m.get_Next=function() return b.o end b.o.m.get_Next=function() return nil end
+sdk.find_type_definition=function(t) if t~="via.SceneManager" then return fd(t) end return {get_method=function(_,m) return {call=function() return obj("scene",{findFolder=function(n) return n=="Blank" and blank.o end,set_TimeScale=function() end}) end} end} end
+local n,scenes,sac=0 local started
+local other=folder("c02_Terrain") other.o.m.get_Next=function() return home.o end
+local level=obj("level",{get_Folder=obj("chapter folder",{get_Child=other.o})})
+local function chapter() n=n+1 scenes={Player=home.o} started=nil
+ sac=obj("sac"..n,{get_GameObject=level},{Scenes=obj("scenes",{ContainsKey=function(k) return scenes[k]~=nil end,get_Item=function(k) return scenes[k] end,set_Item=function(k,v) scenes[k]=v end})})
+ sac.get_address=function() return "sac"..n end sac.m.startPlayer=function() if hooks.startPlayer[1]({0,sac})~="skip" then started=scenes.Player end end ptr[sac]=sac end
+local function start() sac.m.startPlayer() end
+chapter() start() eq(started,home.o,"Ethan loads as usual") eq(blank.on,0,"nothing touched for Ethan")
+NAV="Player##nav" ui() local combo=imgui.combo imgui.combo=function(l,v,t) if l=="##Character" then return true,2 end return combo(l,v,t) end ui() imgui.combo=combo eq(saved.character,2,"Chris chosen")
+chapter() start() eq(started,nil,"loading waits for the list") eq(blank.on>0,true,"list requested") tick() eq(started,nil,"still waiting")
+blank.active=true tick() eq(started,a.o,"Chris loads instead") a.active=true tick() eq(a.off,nil,"and stays") eq(ERR,nil,"no errors in play as")
+-- Changing the view: Chris of the other view is still loaded, in a folder the game does not unload.
+local tps=folder("trainer_chris_c02_tps") b.o.m.get_Next=function() return tps.o end tps.o.m.get_Next=function() return nil end
+home.o.m.get_Path="ChapterTPS/c02_Player" chapter() start() eq(started,nil,"the next player waits for the last one") eq(a.off,true,"which is unloaded") tick() eq(started,nil,"still loaded")
+a.active=false tick() eq(started,tps.o,"then Chris for third person loads") eq(tps.off,nil,"and stays") tps.active=true tick()
+home.o.m.get_Path="Chapter/c02_Player" chapter() start() eq(started,nil,"the same the other way") eq(tps.off,true,"unloaded too") now=now+11 tick() eq(started,a.o,"does not wait forever")
+-- To the main menu, where no player loads: both have to go with the chapter.
+a.active,tps.active,a.off,tps.off=true,true,nil,nil started=nil hooks.deleteAllScene[1]({}) eq(a.off and tps.off,true,"everyone leaves with the chapter") tick() eq(started,nil,"and nobody loads in the menu")
+tps.active=false chapter() start() eq(started,nil,"the same Chris has to be gone first") a.active=false tick() eq(started,a.o,"before he loads again") a.active=true tick()
+a.off=nil hooks.msgPreChangeViewDeactivateWorkFolder[1]({}) eq(a.off,true,"leaves when the view changes too") a.active=false chapter() start() eq(started,a.o,"and comes back")
+blank.active=false hooks.deleteAllScene[1]({}) blank.active=true eq(ERR,nil,"nothing to unload, no error")
+tps.active=false a.active=true tick() a.off=nil eq(ERR,nil,"no errors changing the view")
+chapter() scenes={} start() eq(ERR,nil,"scenes without a player are left alone")
+a.active=false home.o.m.get_Name="c01_Player" chapter() start() eq(started,home.o,"prologue only with Whole story") home.o.m.get_Name="c02_Player"
+a.active=false chapter() start() eq(started,a.o,"swapped again") now=now+61 tick() eq(started,home.o,"usual character after a timeout") eq(a.off,true,"stuck one stopped") eq(ERR~=nil,true,"and reported") ERR=nil
+a.missing=true chapter() start() eq(started,home.o,"missing files: usual character") eq(ERR~=nil,true,"reported too") ERR=nil a.missing=nil
+blank.active=false chapter() start() now=now+11 tick() eq(started,home.o,"list never loads: usual character") ERR=nil blank.active=true
+ui() imgui.combo=function(l,v,t) if l=="##Character" then return true,1 end return combo(l,v,t) end ui() imgui.combo=combo
+a.active=true chapter() start() eq(started,nil,"Ethan waits until Chris is gone") a.active=false tick() eq(started,home.o,"back to Ethan") eq(ERR,nil,"no errors after going back")
+-- Saved position, camera, weapon and health exist once for Ethan and once for Chris.
+local names={"savePosition","saveCameraDir","saveEquipWpRightID","saveHealth"}
+local function info(id,main,chris) local d={savePlayerID=id} for _,k in ipairs(names) do d[k]=main..k d[k.."Pl2000"]=chris..k end
+ local m={} for k in pairs(d) do m["get_"..k]=function() return d[k] end m["set_"..k]=function(v) d[k]=v end end
+ local o=obj("info",m) ptr[o]=o hooks.ProxyToProxy[1]({0,"dest",o}) return d end
+local function has(d,main,chris) for _,k in ipairs(names) do if d[k]~=main..k or d[k.."Pl2000"]~=chris..k then return false end end return true end
+local E,C=0x70F86523,0x460AEF10
+eq(has(info(E,"e","c"),"e","c"),true,"Ethan's own save is left alone")
+local d=info(C,"e","c") eq(has(d,"c","c"),true,"Ethan continues a save made as Chris") eq(d.savePlayerID,E,"as Ethan")
+imgui.combo=function(l,v,t) if l=="##Character" then return true,2 end return combo(l,v,t) end ui() imgui.combo=combo a.active=true chapter() start() eq(started,a.o,"Chris again")
+-- As the game does it: savePlayerID decides which set is copied, Chris reads the second one.
+local function placed(d) return d.savePlayerID==C and d.savePositionPl2000 or "0,0,0" end
+d=info(E,"e","c") eq(has(d,"e","e"),true,"Chris continues Ethan's save") eq(placed(d),"esavePosition","Chris stands where Ethan saved") eq(has(info(C,"e","c"),"e","c"),true,"Chris continues his own")
+-- Loading again in the same chapter: the game still has Chris's folder.
+local function pick(i) imgui.combo=function(l,v,t) if l=="##Character" then return true,i end return combo(l,v,t) end ui() imgui.combo=combo end
+tick() eq(scenes.Player,a.o,"the game keeps Chris's folder") started=nil start() eq(started,a.o,"Chris again after loading again") eq(placed(info(E,"e","c")),"esavePosition","and in the right place") tick()
+pick(1) started=nil a.active=false start() eq(started,home.o,"back to Ethan without restarting") tick() pick(2) start() eq(started,a.o,"and to Chris") a.active=true tick()
+cbs.on_script_reset() CFG=saved cbs={} dofile(SCRIPT) tick() started=nil start() eq(started,a.o,"Chris after a script reset") eq(placed(info(E,"e","c")),"esavePosition","in the right place too") tick()
+-- Chris from the Mercenaries has the same player ID, so he reads the same saved values.
+local m=folder("trainer_mercchris_c02") tps.o.m.get_Next=function() return m.o end m.o.m.get_Next=function() return nil end
+-- His Onslaught bar has to be registered first, and files arrive empty.
+local units,known,loadedbar,reg={},false,false,0 local holder=obj("holder",{},{Units=list(units)}) holder.add_ref=function(x) return x end
+sdk.create_userdata=function(t,f) assert(t=="app.GUIPrefabHolder" and f:find("RogueGE.user",1,true)) return holder end
+local gm=S["app.GUIManager"] local bar=obj("bar",{get_prefab=obj("pf",{get_Ready=function() return loadedbar end,set_Standby=function() end})})
+gm.m.findGUIData=function(id) assert(id==0xE2E93FE2) return known and bar or nil end gm.m["register(app.GUIPrefabHolder)"]=function(x) assert(x==holder) reg=reg+1 known=true end
+pick(3) a.active=false chapter() started=nil start() eq(started,nil,"he waits for the bar's file") eq(reg,0,"an empty file is not registered")
+units[1]=1 tick() eq(reg,1,"registered once it has loaded") eq(started,nil,"and waits for the bar itself") loadedbar=true tick() eq(started,m.o,"Mercenaries Chris loads") eq(reg,1,"registered once") eq(placed(info(E,"e","c")),"esavePosition","where Ethan saved") m.active=true tick() m.active=false
+known=false gm.m.findGUIData=function() error("boom") end chapter() started=nil start() eq(started,m.o,"he still loads without a bar") eq(ERR~=nil and ERR:find("no Onslaught bar",1,true)~=nil,true,"and it is reported") ERR=nil m.active=true tick() m.active=false
+gm.m.findGUIData=nil gm.m["register(app.GUIPrefabHolder)"]=nil sdk.create_userdata=nil
+pick(4) chapter() b.o.m.get_Name="trainer_heisenberg_c02" start() eq(started,b.o,"Heisenberg loads") d=info(E,"e","c") eq(has(d,"e","c") and d.savePlayerID==E,true,"with Ethan's values") b.active=true tick() b.active=false
+pick(1) a.active=false
+home.o.m.get_Name="c03_2_Player" chapter() start() eq(has(info(C,"e","c"),"e","c"),true,"the ending keeps the game's own rules") eq(ERR,nil,"no errors with saved data")
+sdk.find_type_definition=fd os.clock=real end
+-- Mercenaries Chris cannot use a healing item or zoom. He gets Ethan's commands for it.
+do local toptr,where,fd,cu=sdk.to_ptr,nil,sdk.find_type_definition,sdk.create_userdata sdk.to_ptr=function(v) return v end
+go.m.get_Folder=obj("folder",{get_Path=function() return where end})
+local ID={JubAttackTriggr=77,QuickUseItem=88,Guard=66,SniperZoom=44,Reload=33} sdk.find_type_definition=function(t) if t~="app.Input.InputUpdater" then return fd(t) end return {get_method=function(_,m) if m~="inputNameToId" then return fd(t):get_method(m) end return {call=function(_,_,n) return ID[n] end} end} end
+local groups,given,ready local function command(n) local o=obj("command",{},{Names=list{n}}) o.name=n return o end
+local content={} local file=obj("file",{},{InputList=list(content)}) file.add_ref=function(x) return x end
+sdk.create_userdata=function(t,f) assert(t=="app.Input.InputUserData" and f:find("PlayerCommand.user",1,true)) return file end
+local function group(on) return obj("group",{},{IsRequested=on}) end
+cont.m.get_inputUpdater=obj("updater",{getInputInfoGroup=function(id) return ready and groups[id] or nil end,registerCommand=function(c,n) given[#given+1]=c.name groups[ID[c.name]]=group(true) end})
+local function asked(id) st={} hooks.isRequested[1]{0,0,id,false} return hooks.isRequested[2](1) end
+local function spawn(path) where=path groups={[77]=group(true),[33]=group(false)} given={} PL=false tick() PL=true tick() end
+spawn("Blank/trainer_mercchris_c02/pl") eq(#given,0,"not before his buttons are set up") ready=true tick() eq(#given,0,"nor before the file has loaded") for i,n in ipairs{"QuickUseItem","QuickUseItem","Guard","SniperZoom","Reload"} do content[i]=command(n) end tick()
+eq(table.concat(given," "),"QuickUseItem QuickUseItem SniperZoom","he gets healing and zoom, keyboard and controller, and no block") tick() eq(#given,3,"only once")
+HAVE=true tick() eq(asked(77),0,"hurt with a med: the shared controller button heals") eq(asked(88),1,"the heal button works") eq(asked(33),1,"other buttons unchanged")
+groups[88]:set_field("IsRequested",false) eq(asked(77),1,"the hook's own key still punches when hurt") groups[88]:set_field("IsRequested",true)
+HAVE=false tick() eq(asked(77),1,"no med: he punches") HAVE=true pd.m.get_health=100.0 tick() eq(asked(77),1,"not hurt: he punches") pd.m.get_health=50.0
+cbs.on_script_reset() CFG=saved cbs={} dofile(SCRIPT) given={} tick() eq(#given,0,"no second set after a script reset")
+for _,path in ipairs{"Blank/trainer_chris_c02/pl","Mercenaries/pl"} do spawn(path) eq(#given,0,"buttons left alone: "..path) eq(asked(77),1,"and nothing held back") end
+eq(ERR,nil,"no errors with the heal button") HAVE=false go.m.get_Folder=nil cont.m.get_inputUpdater=nil sdk.to_ptr=toptr sdk.find_type_definition=fd sdk.create_userdata=cu end
+-- The Mercenaries' abilities in the story.
+do local fd,ci,cu,log_,mode=sdk.find_type_definition,sdk.create_instance,sdk.create_userdata,{},nil
+local kind,early="app.PlayerStatusFPS",false local std=status.get_type_definition status.get_type_definition=function() return {is_a=function(_,t) return t==kind end} end
+sdk.find_type_definition=function(t) if t=="app.PlayerUtility" then return {get_method=function() return {call=function() return not early and status or nil end} end} end
+ if t=="app.MercenariesUtility" then return {get_method=function(_,m) return {call=function() return m=="get_CacheAbilityManager" and mode or nil end} end} end return fd(t) end
+local function element(name,base,m) for _,n in ipairs{"onDestroy","startImmediately","set_isActive"} do m[n]=function() log_[#log_+1]=name.." "..n end end
+ local o=obj(name,m) o.get_type_definition=function() return {is_a=function(_,t) return t==base end} end o.add_ref=function(x) return x end return o end
+local GOT local MADE={[3966818920]=function() return {element("knife","app.DamageAdjustAbilityElement",{adjustDamage=function(i,d) GOT={i,d} return 5.0 end})} end,
+ [2188279462]=function() return {element("pistol","app.DamageAdjustAbilityElement",{adjustDamage=function() return 1.5 end})} end,
+ [2104675100]=function() return {element("thick","app.PlayerDamageAdjustAbilityElement",{adjustPlayerDamage=function() return 0.75 end})} end,
+ [2355803760]=function() return {element("gourmet","app.OnDeadAbilityElement",{startAbilityOnEnemyDead=function(r) assert(r==RECORD) log_[#log_+1]="kill" end})} end,
+ [1660066251]=function() return {element("adrenaline","app.OnDamageAbilityElement",{startAbilityOnEnemyDamage=function(r) assert(r==RECORD) log_[#log_+1]="hurt" end})} end,
+ [166129363]=function() return {element("punch","app.ImmediatelyAbilityElement",{})} end}
+local content={} local file=obj("abilities",{},{abilityDatas=list(content)}) file.add_ref=function(x) return x end sdk.create_userdata=function(t,f) assert(t=="app.AbilityParamUserData" and f:find("GEAbilityParamUserData.user",1,true)) return file end
+sdk.create_instance=function(t,plain) assert(plain==true,"no constructor") local o
+ if t=="app.MercenariesAbilityParamContainer" then o=obj("container",{findAbilityData=function(h) return MADE[h] and h or nil end},{Data=false}) elseif t=="app.GEAbilityBuilder" then o=obj("builder",{createElementList=function(h,c) assert(c:get_field("Data")==file) return list(MADE[h]()) end}) else error(t) end
+ o.add_ref=function(x) return x end return o end
+local function said() local r=table.concat(log_,", ") log_={} return r end
+for _,k in ipairs{"god_mode","one_hit_kill"} do saved[k]=false end saved.damage_mult=1.0 saved.character=1 CFG=saved cbs.on_script_reset() cbs={} dofile(SCRIPT) early=true PL=false tick() PL=true tick()
+eq(hit(ed,10.0),10.0,"no abilities, normal damage")
+set("Blade Master",true) tick() eq(hit(ed,10.0),10.0,"nothing before the game knows the player") early=false tick() eq(hit(ed,10.0),10.0,"nothing while the file is loading") content[1]=1 tick()
+eq(hit(ed,10.0),50.0,"Blade Master on an enemy") eq(GOT[2],10.0,"the effect gets the hit's damage") eq(hit(pd,10.0),10.0,"but not on the player")
+set("Pistol Master",true) tick() eq(hit(ed,10.0),75.0,"abilities multiply") set("Thick Skinned",true) tick() eq(hit(pd,10.0),7.5,"Thick Skinned on the player")
+set("One-hit kills",true) eq(hit(ed,10.0),1000000.0,"one-hit kills still win") set("One-hit kills",false) said()
+set("Gruesome Gourmet",true) set("Adrenaline",true) tick() ed.m.get_isDead=false hit(ed,10.0) eq(said(),"hurt","an enemy hit") ed.m.get_isDead=true hit(ed,10.0) eq(said(),"hurt, kill","an enemy killed")
+hit(pd,10.0) eq(said(),"","nothing when the player is hit") set("Ignore hits",true) eq(hit(pd,10.0),nil,"ignored hits leave no record") set("Ignore hits",false) said()
+set("Blade Master",false) tick() eq(hit(ed,10.0),15.0,"Blade Master off again") eq(said():find("knife onDestroy",1,true)~=nil,true,"and ended")
+-- A character's own abilities
+saved.character=3 saved.ability_energized_punch=true CFG=saved cbs.on_script_reset() said() cbs={} dofile(SCRIPT) tick() eq(said(),"","Chris's ability does nothing for Ethan")
+kind="app.PlayerStatusPl2001" PL=false tick() PL=true tick() eq(said(),"punch set_isActive, punch startImmediately","it starts for Mercenaries Chris") tick() eq(said(),"","once")
+PL=false tick() PL=true tick() eq(said(),"punch set_isActive, punch startImmediately","again for the next player object") local FULL=nil
+local gauge=obj("gauge",{addGaugeValue=function(v) FULL=v end},{IsUsingGauge=false,MaxGaugeUpperLimit=1000.0,CurrentGaugeValue=20.0}) status.m.get_gaugeSystem=gauge tick() eq(FULL,nil,"the gauge is left alone") set("Onslaught always ready",true) tick() eq(FULL,1000.0,"Onslaught gauge filled")
+FULL=nil gauge:set_field("IsUsingGauge",true) tick() eq(FULL,nil,"not while Onslaught runs") cbs.on_script_reset() eq(said():find("punch onDestroy",1,true)~=nil,true,"ended by a script reset")
+mode=obj("manager",{get_Valid=true}) CFG=saved cbs={} dofile(SCRIPT) PL=false tick() PL=true tick() eq(said(),"","not in The Mercenaries, which has its own") eq(hit(ed,10.0),10.0,"no extra damage there either") mode=nil
+eq(ERR,nil,"no errors with abilities") MADE[3966818920]=function() return {element("bad","app.DamageAdjustAbilityElement",{adjustDamage=function() error("boom") end})} end
+PL=false tick() PL=true set("Blade Master",true) tick() eq(hit(ed,10.0),10.0,"a failing ability changes nothing") eq(ERR~=nil,true,"and is reported") ERR=nil hit(ed,10.0) tick() eq(ERR,nil,"once, then abilities stay off") ui() eq(ERR,nil,"the page says so")
+for k in pairs(saved) do if k:find("^ability_") then saved[k]=false end end saved.onslaught_ready=false saved.character=1 CFG=saved cbs.on_script_reset() cbs={} dofile(SCRIPT)
+status.get_type_definition=std status.m.get_gaugeSystem=nil sdk.find_type_definition=fd sdk.create_instance=ci sdk.create_userdata=cu PL=false tick() PL=true tick() end
+-- Story Chris has no upgrade levels, asking about them throws.
+LEVELS=0 ERR=nil for _=1,60 do tick() end ui() eq(ERR,nil,"no upgrade levels, no error") LEVELS=3
+-- While loading, the game can hand out a player that is already destroyed.
+ERR=nil PL=true GOVALID=false HEAL=nil tick() click("Heal") eq(ERR,nil,"destroyed player: no error") eq(HEAL,nil,"destroyed player: ignored")
+GOVALID=nil tick() click("Heal") eq(HEAL,100.0,"player found again after loading")
 cbs.on_script_reset() eq(ERR,nil,"no errors logged")

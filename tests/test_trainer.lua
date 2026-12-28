@@ -270,7 +270,9 @@ yaw,pitch=120,0 step() eq(yaw,120,"enemy outside the area ignored")
 yaw,pitch=0,0 step() yaw,pitch=0,0 tick() tick() tick() late() eq(off(near,1.7)<0.01 or off(far,1.7)<0.01,true,"no build-up while paused")
 near.x,near.z=-1,10 far.dead=true yaw,pitch=-175,0 step() eq(off(near,1.7)<0.01,true,"takes the short way round") near.z=-10
 saved.aim_smooth=10.0 yaw,pitch=0,0 local before=off(near,1.7) step() local after=off(near,1.7) eq(after<before and after>0.5,true,"smoothing turns part of the way") for _=1,60 do step() end eq(off(near,1.7)<0.05,true,"and gets there")
-status.m.get_isEventActionActive=true yaw,pitch=0,0 step() eq(yaw,0,"no aim during events") status.m.get_isEventActionActive=nil
+status.m.get_isEventActionActive=true yaw,pitch=0,0 step() eq(yaw,0,"no aim during events") eq(#shapes,0,"nothing drawn during events") status.m.get_isEventActionActive=nil
+local kind={Value=0} extra.BaseTransSolver=obj("solver",{},{["<currentType>k__BackingField"]=obj("kind",{},kind)}) step() eq(#shapes>0,true,"drawn while the player moves the camera")
+kind.Value=2 step() eq(#shapes,0,"nothing drawn while the game moves the camera") extra.RideVehicleObject=obj("boat") step() eq(#shapes>0,true,"still drawn in vehicles") extra.RideVehicleObject=nil kind.Value=0 step() eq(#shapes>0,true,"back after the cutscene") kind.Value=nil step() eq(#shapes>0,true,"drawn in third person")
 do -- triggerbot
 local real=os.clock local now=real() os.clock=function() return now end
 local function asks(id) return fire("isRequested",{0,0,id,false},function() return 0 end) end
@@ -291,6 +293,12 @@ near.dead=true eq(frame_(),false,"not at the dead") near.dead=false tick()
 aiming=false eq(frame_(),false,"not while the gun is down")
 set("Fire when not aiming",true) eq(frame_(),true,"from the hip when allowed") rifle.m.get_isShootable=nil eq(frame_(),false,"never swings the knife") rifle.m.get_isShootable=function() return loaded end
 loaded=false eq(frame_(),false,"not from the hip with an empty gun") loaded=true set("Fire when not aiming",false) aiming=true
+do local smooth=saved.aim_smooth saved.aim_smooth=0.0 local crow=enemy(-1,-10,true,"em3000_00") S["app.EnemyManager"].m["getActiveEnemy()"]=list{crow.conf} HURT={crow.go} tick()
+eq(frame_(),false,"triggerbot leaves animals alone") set("Aimbot",true) yaw,pitch=0,0 step() eq(yaw,0,"so does the aimbot") step() eq(count("outline_rect"),1,"animal shown")
+set("Show animals",false) step() eq(count("outline_rect"),0,"animal hidden") set("Show animals",true)
+set("Target animals",true) step() eq(yaw~=0,true,"aimbot goes for animals when allowed") set("Aimbot",false) eq(frame_() or frame_(),true,"so does the triggerbot") set("Target animals",false) yaw,pitch=0,0
+local puncher=enemy(-1,-10,true,"em3081_00") S["app.EnemyManager"].m["getActiveEnemy()"]=list{puncher.conf} HURT={puncher.go} tick() eq(frame_() or frame_(),true,"em3081 fights back, so it is a target")
+S["app.EnemyManager"].m["getActiveEnemy()"]=list{near.conf,far.conf} HURT={near.go} tick() tick() saved.aim_smooth=smooth end
 loaded=false eq(frame_(),false,"not with an empty gun") rifle.m.get_isLoadNumInfinity=true eq(frame_(),true,"unless it never runs out") loaded=true
 PAUSE=true eq(frame_(),false,"not while paused") PAUSE=false eq(frame_(),true,"fires again")
 KEYS={[0x6E]=true} frame() KEYS={} frame() eq(saved.triggerbot,false,"triggerbot hotkey") eq(frame_(),false,"stops when turned off") eq(ERR,nil,"no triggerbot errors")
@@ -301,4 +309,38 @@ step() eq(#shapes,0,"all off again") eq(ERR,nil,"no targeting errors")
 set("ESP",true) set("Aimbot",true) step() eq(count("outline_rect"),1,"back on") local tries=0
 blob.dc.m.get_isDead=function() tries=tries+1 error("caught (...) exception",0) end step() eq(tries,1,"stops at the first engine error") for _=1,5 do step() end eq(tries,1,"and does not try again") eq(#shapes,0,"nothing left on screen")
 ERR=nil set("ESP",false) set("Aimbot",false) end
+do -- fire rate, The Mercenaries, extra content
+local real=os.clock local now=real() os.clock=function() return now end local function near(a,b,w) eq(math.abs(a-b)<0.001,true,w) end
+local READYSEQ,ACCEPT local g g=obj("g",{get_isPlayerEquip=true,setReadyShootBySequence=function(v) READYSEQ=v end,get_shootableTime=function() return 0.4/saved.fire_rate end})
+local other=obj("og",{get_isPlayerEquip=false}) local pg=obj("pg",{get_weaponGun=g,set_isAttackAccepted=function(v) ACCEPT=v end})
+set("Infinite time",false) local shot=function() fire("shoot",{0,pg.addr},r(0)) end
+eq(fire("get_shootableTime",{0,g.addr},r(0.4)),0.4,"fire rate normal") shot() now=now+0.5 tick() eq(READYSEQ,nil,"animation left alone")
+saved.fire_rate=4.0 near(fire("get_shootableTime",{0,g.addr},r(0.4)),0.1,"four times as fast") eq(fire("get_shootableTime",{0,other.addr},r(0.4)),0.4,"other guns unchanged")
+shot() now=now+0.05 tick() eq(READYSEQ,nil,"not before the interval is over") now=now+0.06 tick() eq(READYSEQ and ACCEPT,true,"next shot allowed") READYSEQ=nil now=now+2 tick() tick() eq(READYSEQ,nil,"only shortly after a shot") saved.fire_rate=1.0
+local fd=sdk.find_type_definition local tf={AdjustTimeSec=0.0} local clock=90.0 local M={}
+sdk.find_type_definition=function(t) if t~="app.MercenariesUtility" then return fd(t) end return {get_method=function(_,m) return {call=function() return M[m] end} end} end
+set("Infinite time",true) tick() click("Max score") eq(ERR,nil,"nothing happens outside The Mercenaries")
+M.get_CacheTimeController=obj("tc",{get_Valid=true,get_remainTimeSec=function() return clock+tf.AdjustTimeSec end},tf)
+local function left() return clock+tf.AdjustTimeSec end
+tick() for _=1,20 do clock=clock-0.5 tick() end near(left(),90,"time stands still") clock=clock+30 tick() clock=clock-0.5 tick() near(left(),120,"orbs still add time")
+clock=clock-60 tick() near(left(),60,"a new time limit is accepted") set("Infinite time",false) clock=clock-1 tick() near(left(),59,"runs again when off")
+click("+60##merc_time") near(left(),119,"add time")
+local left_,over=1.0,false M.get_CacheComboManager=obj("cm",{get_Valid=true,get_comboCount=5},{ComboTimer=obj("t",{get_isSet=true,get_isOver=function() return over end,get_timeSec=8.0,set_timerSec=function(v) left_=v end})})
+tick() eq(left_,1.0,"combo untouched when off") set("Combo never runs out",true) tick() eq(left_,8.0,"combo timer refilled") left_=0.0 over=true tick() eq(left_,0.0,"finished combo stays finished") set("Combo never runs out",false)
+local sc={totalScore=1000,currentAreaScore=100,currentAreaTimeScore=0,currentAreaEarnedMoneyScore=0} local m={setTotalScore=function(v) sc.totalScore=v end}
+for k in pairs(sc) do m["get_"..k]=function() return sc[k] end m["set_"..k]=function(v) assert(math.type(v)=="integer") sc[k]=v end end local box=obj("box",m)
+local function award(n) fire("execute",{0,box.addr},function() sc.totalScore=sc.totalScore+n sc.currentAreaScore=sc.currentAreaScore+n return 7 end) end
+award(50) eq(sc.totalScore,1050,"score normal") saved.merc_score=10.0 award(50) eq(sc.totalScore,1550,"score multiplied") eq(sc.currentAreaScore,650,"area score too")
+fire("execute",{0,box.addr},function() sc.totalScore=sc.totalScore+20 sc.currentAreaTimeScore=20 end) eq(sc.totalScore,1750,"time bonus in total") eq(sc.currentAreaTimeScore,200,"time bonus itself") award(900000) award(900000) eq(sc.totalScore,9999999,"capped") saved.merc_score=1.0
+sc.totalScore=5 M.get_CacheScoreManager=obj("sm",{get_Valid=true},{ScoreContainer=box}) click("Max score") eq(sc.totalScore,9999999,"max score")
+local gf={AvailableEnemyCount=12} local hide=obj("hide",{get_owner=obj("goal",{},gf)}) local seen local function check() return fire("update",{0,hide.addr},function() seen=gf.AvailableEnemyCount return 3 end) end
+check() eq(seen,12,"goal waits for kills") set("Goal appears at once",true) eq(check(),3,"result passed on") eq(seen,0,"goal needs no kills") eq(gf.AvailableEnemyCount,12,"real count kept") set("Goal appears at once",false)
+local has,log_={[2]=true},{} local function unit(id,price) return obj("u",{get_galleryID=id,get_priceTypeHash=price}) end local cpm=S["app.CPManager"].m
+cpm.assortments=list{unit(1,1948795948),unit(2,1948795948),unit(3,2960113118)} cpm.hasItem=function(id) return has[id]==true end
+cpm.open=function(id) log_[#log_+1]="o"..id end cpm.unlock=function(id) log_[#log_+1]="u"..id end cpm.buy=function(id,free,dlc) assert(free==true and dlc==0) has[id]=true log_[#log_+1]="b"..id end
+click("Unlock all extra content") eq(table.concat(log_," "),"o1 u1 b1","only missing CP items, free of charge") eq(has[3],nil,"DLC items left alone")
+local said,text={},imgui.text imgui.text=function(s) said[s]=true end ui() eq(said["Extra content: 1 unlocked, 1 already owned"],true,"new and owned items reported")
+click("Unlock all extra content") ui() eq(said["You already own all 2 extra content items"],true,"says when everything is owned")
+has[1]=nil cpm.buy=function() end click("Unlock all extra content") ui() eq(said["Extra content: 0 unlocked, 1 already owned, 1 FAILED"],true,"failures reported") imgui.text=text
+os.clock=real sdk.find_type_definition=fd eq(ERR,nil,"no errors in the new options") end
 cbs.on_script_reset() eq(ERR,nil,"no errors logged")

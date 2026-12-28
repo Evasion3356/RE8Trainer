@@ -18,6 +18,11 @@ local cfg = {
     no_spread = false,
     one_hit_kill = false,
     damage_mult = 1.0,
+    fire_rate = 1.0,
+    merc_time = false,
+    merc_combo = false,
+    merc_goal = false,
+    merc_score = 1.0,
     move_speed = 1.0,
     game_speed = 1.0,
     esp = false,
@@ -25,6 +30,7 @@ local cfg = {
     esp_name = true,
     esp_health = true,
     esp_line = false,
+    esp_animals = true,
     esp_distance = 60.0,   -- metres
     aimbot = false,
     aim_always = false,    -- false: only while aiming a gun
@@ -33,6 +39,7 @@ local cfg = {
     aim_point = 1,         -- index into AIM_POINTS
     aim_fov = 15.0,        -- degrees from the crosshair
     aim_smooth = 2.0,      -- 0 snaps
+    aim_animals = false,   -- aimbot and triggerbot
     triggerbot = false,
     trigger_always = false, -- false: only while aiming a gun
     hotkeys_enabled = true,
@@ -273,9 +280,15 @@ end)
 -- The player's shoot() fires the bullet and applies the recoil, reading these values
 -- directly from the gun's spec. Specs are shared by every gun of that model, so they
 -- are only changed for the duration of the call, which keeps this to the player.
+local last_shot = nil -- { player_gun, gun, time }, only tracked while the fire rate is raised
+
 local function on_pre_shoot(args)
-    if not cfg.no_recoil and not cfg.no_spread then return end
-    local gun = sdk.to_managed_object(args[2]):call("get_weaponGun")
+    if not cfg.no_recoil and not cfg.no_spread and cfg.fire_rate <= 1.0 then return end
+    local player_gun = sdk.to_managed_object(args[2])
+    local gun = player_gun:call("get_weaponGun")
+    if gun and cfg.fire_rate > 1.0 then
+        last_shot = { player_gun = player_gun, gun = gun, time = os.clock() }
+    end
     local spec = gun and gun:call("get_spec")
     local weapon = spec and spec:call("get_weapon")
     local gun_spec = weapon and weapon:call("get_gun")
@@ -311,6 +324,114 @@ for _, name in ipairs({ "PlayerGun", "PlayerGunPl2001", "PlayerGunPl4000", "Play
     "PlayerGunPl1001", "pl3000.PlayerGunPl3000" }) do
     hook("app." .. name, "shoot", on_pre_shoot, on_post_shoot)
 end
+
+-- Seconds between two shots. Every player gun asks for it here, automatic or not.
+hook("app.WeaponGunCore", "get_shootableTime", store_this, function(ret)
+    if cfg.fire_rate == 1.0 then return ret end
+    local gun = sdk.to_managed_object(thread.get_hook_storage().this)
+    if not gun or not gun:call("get_isPlayerEquip") then return ret end
+    return sdk.float_to_ptr(sdk.to_float(ret) / cfg.fire_rate)
+end)
+
+-- The shooting animation also holds back the next shot. Let go of it once the shortened
+-- interval is over, and only for a moment, so it does not cut into reloading.
+local function update_fire_rate()
+    if not last_shot then return end
+    local waited = os.clock() - last_shot.time
+    if cfg.fire_rate <= 1.0 or waited > 1.0 then last_shot = nil return end
+    if waited < last_shot.gun:call("get_shootableTime") then return end
+    last_shot.gun:call("setReadyShootBySequence", true)
+    try_call(last_shot.player_gun, "set_isAttackAccepted", true)
+end
+
+---------------------------------------------------------------- The Mercenaries
+local MAX_SCORE = 9999999
+local merc_remain = nil -- time left at the last check
+
+local function merc_manager(getter)
+    local manager = sdk.find_type_definition("app.MercenariesUtility"):get_method(getter):call(nil)
+    return manager and manager:call("get_Valid") and manager or nil
+end
+
+local function add_merc_time(seconds)
+    local time = merc_manager("get_CacheTimeController")
+    if not time then last_message = "Only works in The Mercenaries" return end
+    time:set_field("AdjustTimeSec", time:get_field("AdjustTimeSec") + seconds)
+end
+
+local function max_merc_score()
+    local manager = merc_manager("get_CacheScoreManager")
+    local container = manager and manager:get_field("ScoreContainer")
+    if not container then last_message = "Only works in The Mercenaries" return end
+    container:call("setTotalScore", MAX_SCORE)
+    last_message = "Score set to " .. MAX_SCORE
+end
+
+local function update_mercenaries()
+    local time = cfg.merc_time and merc_manager("get_CacheTimeController")
+    if time then
+        -- Give back what ran out, so time won from orbs still counts. A big drop is the
+        -- game setting a new time.
+        local remain = time:call("get_remainTimeSec")
+        local lost = merc_remain and merc_remain - remain or 0.0
+        if lost > 0.0 and lost < 5.0 then
+            time:set_field("AdjustTimeSec", time:get_field("AdjustTimeSec") + lost)
+        else
+            merc_remain = remain
+        end
+    else
+        merc_remain = nil
+    end
+    local combo = cfg.merc_combo and merc_manager("get_CacheComboManager")
+    local timer = combo and combo:call("get_comboCount") > 0 and combo:get_field("ComboTimer")
+    if timer and timer:call("get_isSet") and not timer:call("get_isOver") then
+        timer:call("set_timerSec", timer:call("get_timeSec"))
+    end
+end
+
+local function read_scores(container)
+    return {
+        total = container:call("get_totalScore"),
+        area = container:call("get_currentAreaScore"),
+        time = container:call("get_currentAreaTimeScore"),
+        money = container:call("get_currentAreaEarnedMoneyScore"),
+    }
+end
+
+-- Every score award goes through here. It adds to the first two and replaces the others.
+hook("app.MercenariesScoreManager.ScoreDataContainer", "execute", function(args)
+    if cfg.merc_score == 1.0 then return end
+    local s = thread.get_hook_storage()
+    s.container = sdk.to_managed_object(args[2])
+    s.before = read_scores(s.container)
+end, function(ret)
+    local s = thread.get_hook_storage()
+    if not s.container then return ret end
+    local before, now = s.before, read_scores(s.container)
+    local function scaled(from, to)
+        if to == from then return to end
+        return math.max(to, math.min(math.floor(from + (to - from) * cfg.merc_score), MAX_SCORE))
+    end
+    s.container:call("set_totalScore", scaled(before.total, now.total))
+    s.container:call("set_currentAreaScore", scaled(before.area, now.area))
+    if now.time ~= before.time then s.container:call("set_currentAreaTimeScore", scaled(0, now.time)) end
+    if now.money ~= before.money then s.container:call("set_currentAreaEarnedMoneyScore", scaled(0, now.money)) end
+    return ret
+end)
+
+-- A hidden goal waits for this many kills. Only changed while the check runs.
+hook("app.MercenariesGoalController.HideState", "update", function(args)
+    if not cfg.merc_goal then return end
+    local owner = sdk.to_managed_object(args[2]):call("get_owner")
+    if not owner then return end
+    local s = thread.get_hook_storage()
+    s.owner, s.kills = owner, owner:get_field("AvailableEnemyCount")
+    owner:set_field("AvailableEnemyCount", 0)
+end, function(ret)
+    local s = thread.get_hook_storage()
+    if s.owner then s.owner:set_field("AvailableEnemyCount", s.kills) end
+    return ret
+end)
 
 -- The crosshair does not follow the real spread: it plays an animation per state. Swap
 -- the kick when firing and the wide "rough" state for the steady one.
@@ -863,6 +984,34 @@ local function buy_boost(boost)
         or (boost[1] .. " is not available for this character")
 end
 
+local CP_PRICE = 1948795948 -- app.CPPriceType.NormalHash
+
+-- Only what the shop sells for CP. The "Free" entries come with DLC or story progress.
+local function unlock_extras()
+    local cp = sdk.get_managed_singleton("app.CPManager")
+    if not cp then return end
+    local added, owned, total = 0, 0, 0
+    each(cp:call("assortments"), function(unit)
+        if unit:call("get_priceTypeHash") ~= CP_PRICE then return end
+        total = total + 1
+        local id = unit:call("get_galleryID")
+        if cp:call("hasItem", id) then owned = owned + 1 return end
+        cp:call("open", id)
+        cp:call("unlock", id)
+        cp:call("buy", id, true, 0) -- true: free of charge; 0: not tied to a DLC
+        if cp:call("hasItem", id) then added = added + 1 end
+    end)
+    local failed = total - owned - added
+    if total == 0 then
+        last_message = "The extra content list is not loaded yet"
+    elseif owned == total then
+        last_message = string.format("You already own all %d extra content items", total)
+    else
+        last_message = string.format("Extra content: %d unlocked, %d already owned", added, owned)
+            .. (failed > 0 and string.format(", %d FAILED", failed) or "")
+    end
+end
+
 local function add_item(name, id, count, deadline)
     if not player or not player.inventory then return end
     local specs = sdk.get_managed_singleton("app.ItemSpecification")
@@ -1040,7 +1189,14 @@ local function enemy_name(object_name)
     return ENEMY_NAMES[object_name:match("^[eE]m(%d%d%d%d)")] or object_name
 end
 
-local targets = {}      -- living enemies: { key, go, transform, damage, name, head, body }
+-- Animals are in the game's enemy list too. Their codes start with 3, but
+-- em3081 has a punch attack, so it counts as an enemy.
+local function is_animal(object_name)
+    local code = object_name:match("^[eE]m(3%d%d%d)")
+    return code ~= nil and code ~= "3081"
+end
+
+local targets = {}      -- living enemies: { key, go, transform, damage, name, animal, head, body }
 local active_enemies = 0
 local aim_target = nil  -- the entry of targets the aimbot is following
 local last_aim = 0
@@ -1086,8 +1242,9 @@ local function refresh_targets()
         local key = e:get_address()
         local t = old[key]
         if not t or t.go ~= go then
+            local object_name = go:call("get_Name")
             t = { key = key, go = go, transform = go:call("get_Transform"), damage = damage,
-                name = enemy_name(go:call("get_Name")) }
+                name = enemy_name(object_name), animal = is_animal(object_name) }
         end
         if not t.head and not t.body then find_joints(t, container) end
         list[#list + 1] = t
@@ -1190,7 +1347,7 @@ local function angles_to(from, forward, to)
 end
 
 local function aim_at(t, from, forward, max_angle)
-    if not is_alive(t) then return nil end
+    if (t.animal and not cfg.aim_animals) or not is_alive(t) then return nil end
     local head, body = target_points(t)
     local point = cfg.aim_point == 2 and body or head
     local yaw, pitch, off = angles_to(from, forward, point)
@@ -1245,7 +1402,7 @@ local function enemy_under_crosshair()
     local point
     local target = cast(from, to, damage_filter, function(hit, root, i)
         for _, t in ipairs(targets) do
-            if (hit == t.go or root == t.transform) and is_alive(t) then
+            if (hit == t.go or root == t.transform) and (cfg.aim_animals or not t.animal) and is_alive(t) then
                 point = cast_result:call("getContactPoint", i):get_field("Position")
                 return t
             end
@@ -1309,7 +1466,7 @@ local function update_visibility()
     local from = camera_pose()
     if not from then return end
     for _, t in ipairs(targets) do
-        if is_alive(t) then
+        if (cfg.esp_animals or not t.animal) and is_alive(t) then
             local head, body, root = target_points(t)
             local x, y, z = root.x - from.x, root.y - from.y, root.z - from.z
             if x * x + y * y + z * z <= cfg.esp_distance * cfg.esp_distance then
@@ -1319,13 +1476,28 @@ local function update_visibility()
     end
 end
 
+-- Scripted events, or the game moving the camera itself. In a vehicle it always does, so
+-- only the event counts there, and in third person, where the camera types are different.
+local function in_cutscene()
+    if try_call(player.status, "get_isEventActionActive") then return true end
+    local view_camera = player.container:call("get_playerCamera")
+    local solver = view_camera and view_camera:get_field("BaseTransSolver")
+    if not solver or view_camera:get_field("RideVehicleObject") then return false end
+    local kind = solver:get_field("<currentType>k__BackingField")
+    local value = kind and kind:get_field("Value") -- nil in third person
+    return value ~= nil and value ~= 0 -- 0: MaximumOperatable
+end
+
 local function update_esp()
-    if not player or not (cfg.esp or (cfg.aimbot and cfg.aim_circle)) then esp_view = nil return end
+    if not player or not (cfg.esp or (cfg.aimbot and cfg.aim_circle)) or in_cutscene() then
+        esp_view = nil
+        return
+    end
     local from, _, camera = camera_pose()
     if not from then esp_view = nil return end
     local v = { fov = camera:call("get_FOV"), enemies = {} }
     for _, t in ipairs(cfg.esp and targets or {}) do
-        if is_alive(t) then
+        if (cfg.esp_animals or not t.animal) and is_alive(t) then
             local head, _, root = target_points(t)
             local x, y, z = root.x - from.x, root.y - from.y, root.z - from.z
             local distance = math.sqrt(x * x + y * y + z * z)
@@ -1428,6 +1600,8 @@ re.on_pre_application_entry("UpdateBehavior", function()
     guarded("player", resolve_player)
     guarded("speed", apply_speeds)
     guarded("open menu", update_open_menu)
+    guarded("fire rate", update_fire_rate)
+    guarded("mercenaries", update_mercenaries)
 
     local now = os.clock()
     if now >= next_slow_tick then
@@ -1581,6 +1755,7 @@ local function draw_combat()
     checkbox("No spread", "no_spread", "Bullets go where you aim. Shotgun pellets all hit one spot.")
     checkbox("One-hit kills", "one_hit_kill", "Turn off for bosses: skipping a phase can break the fight.")
     slider("Damage dealt", "damage_mult", 0.1, 20.0)
+    slider("Fire rate", "fire_rate", 0.5, 10.0)
     local changed, v = imgui.checkbox("Freeze enemies", freeze_enemies)
     if changed then freeze_enemies = v end
 end
@@ -1603,6 +1778,7 @@ local function draw_targeting()
     checkbox("Names and distance", "esp_name")
     checkbox("Health", "esp_health")
     checkbox("Lines", "esp_line")
+    checkbox("Show animals", "esp_animals")
     range("ESP range", "esp_distance", 5.0, 200.0, "%.0f m")
     checkbox("Aimbot", "aimbot", "Turns the view to an enemy near the crosshair while you aim a gun.")
     checkbox("Also when not aiming", "aim_always")
@@ -1614,6 +1790,18 @@ local function draw_targeting()
     range("Smoothing", "aim_smooth", 0.0, 10.0, "%.1f")
     checkbox("Triggerbot", "triggerbot", "Fires when an enemy is under the crosshair while you aim a gun.")
     checkbox("Fire when not aiming", "trigger_always", "Also fires from the hip, with a gun in hand.")
+    checkbox("Target animals", "aim_animals", "Lets the aimbot and triggerbot go for crows, pigs, chickens, goats and fish.")
+end
+
+local function draw_mercenaries()
+    imgui.text("Scores made with these may be sent to RE NET. Turn them off for real records.")
+    checkbox("Infinite time", "merc_time", "The clock stops. Time orbs still add to it.")
+    imgui.text("Add time")
+    amount_buttons("merc_time", { 60, 300 }, add_merc_time)
+    checkbox("Combo never runs out", "merc_combo")
+    checkbox("Goal appears at once", "merc_goal", "Without having to kill enough enemies first.")
+    slider("Score multiplier", "merc_score", 1.0, 100.0)
+    if imgui.button("Max score") then queue(max_merc_score) end
 end
 
 local function draw_inventory()
@@ -1631,6 +1819,10 @@ local function draw_inventory()
         local cp = sdk.get_managed_singleton("app.CPManager")
         if cp then cp:call("addCP", n) end
     end)
+    if imgui.button("Unlock all extra content") then queue(unlock_extras) end
+    if imgui.is_item_hovered() then
+        imgui.set_tooltip("Everything the Extra Content Shop sells for CP: figures, art, weapons and infinite ammo.")
+    end
 
     local changed, v = imgui.combo("Item", spawn_index, spawn_labels)
     if changed then spawn_index = v end
@@ -1740,7 +1932,8 @@ end
 
 local SECTIONS = {
     { "Player", draw_player }, { "Combat", draw_combat },
-    { "ESP and aimbot", draw_targeting }, { "Inventory", draw_inventory },
+    { "ESP and aimbot", draw_targeting }, { "The Mercenaries", draw_mercenaries },
+    { "Inventory", draw_inventory },
     { "Hotkeys", draw_hotkeys }, { "Status", draw_status },
 }
 

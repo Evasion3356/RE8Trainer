@@ -1801,15 +1801,17 @@ local function refresh_targets()
     active_enemies = 0
     local manager = (cfg.esp or cfg.aimbot or cfg.triggerbot) and player and sdk.get_managed_singleton("app.EnemyManager")
     each(manager and manager:call("getActiveEnemy()"), function(e)
-        active_enemies = active_enemies + 1
         local go = e:call("get_GameObject")
+        -- The Duke is in the game's enemy list. ESP, aimbot and triggerbot always ignore him.
+        local object_name = go and go:call("get_Name") or ""
+        if object_name:find("^[eE]m4070") then return end
+        active_enemies = active_enemies + 1
         local container = try_call(e, "get_references")
         local damage = try_call(container, "get_damageController")
         if not go or not damage or damage:call("get_isDead") then return end
         local key = e:get_address()
         local t = old[key]
         if not t or t.go ~= go then
-            local object_name = go:call("get_Name")
             t = { key = key, go = go, transform = go:call("get_Transform"), damage = damage,
                 name = enemy_name(object_name), animal = is_animal(object_name) }
         end

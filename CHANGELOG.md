@@ -8,6 +8,7 @@
 - Abilities: 38 abilities from The Mercenaries for the story, and an Onslaught gauge that stays full for Mercenaries Chris.
 - Scripted scenes now find the character chosen with "Play as". Before, they looked for Ethan and you could walk around during them.
 - Characters chosen with "Play as" keep their hands when the story injures Ethan.
+- ESP, aimbot and triggerbot now ignore the Duke, who showed up as em4070.
 - Play as (experimental): play the story as Chris, Mercenaries Chris, Heisenberg or Lady Dimitrescu. Needs LooseFileLoader turned on in REFramework.
 
 ## 1.0.0 — 2026-12-27

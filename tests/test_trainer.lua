@@ -316,6 +316,8 @@ eq(frame_(),false,"triggerbot leaves animals alone") set("Aimbot",true) yaw,pitc
 set("Show animals",false) step() eq(count("outline_rect"),0,"animal hidden") set("Show animals",true)
 set("Target animals",true) step() eq(yaw~=0,true,"aimbot goes for animals when allowed") set("Aimbot",false) eq(frame_() or frame_(),true,"so does the triggerbot") set("Target animals",false) yaw,pitch=0,0
 local puncher=enemy(-1,-10,true,"em3081_00") S["app.EnemyManager"].m["getActiveEnemy()"]=list{puncher.conf} HURT={puncher.go} tick() eq(frame_() or frame_(),true,"em3081 fights back, so it is a target")
+local duke=enemy(-1,-10,true,"em4070_00") S["app.EnemyManager"].m["getActiveEnemy()"]=list{duke.conf} HURT={duke.go} set("Target animals",true) set("Aimbot",true) frame_() yaw,pitch=0,0 step() step()
+eq(count("outline_rect"),0,"the Duke is not shown") eq(yaw,0,"nor aimed at") set("Aimbot",false) eq(frame_() or frame_(),false,"nor shot at") set("Target animals",false) yaw,pitch=0,0
 S["app.EnemyManager"].m["getActiveEnemy()"]=list{near.conf,far.conf} HURT={near.go} tick() tick() saved.aim_smooth=smooth end
 loaded=false eq(frame_(),false,"not with an empty gun") rifle.m.get_isLoadNumInfinity=true eq(frame_(),true,"unless it never runs out") loaded=true
 PAUSE=true eq(frame_(),false,"not while paused") PAUSE=false eq(frame_(),true,"fires again")

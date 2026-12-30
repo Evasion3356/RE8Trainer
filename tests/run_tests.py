@@ -5,7 +5,8 @@
 
 --sdk also checks that every game method the script calls by name exists in a dump
 made by tools/re8sdk.py. --exe also checks that the game really calls every hooked method:
-the compiler may have built it into its callers, and then the hook never runs.
+the compiler may have built it into its callers, and then the hook never runs. And that no other
+method shares its code: identical methods are merged, and then the hook runs for all of them.
 Do both after a game update.
 """
 import argparse
@@ -84,6 +85,11 @@ if args.sdk and args.exe:
             unused.append(name)
     print(f"{len(hooked)} methods hooked by name, never called: {unused or 'none'}")
     failed |= bool(unused)
+
+    at_address, addresses = exe.symbols()
+    shared = {n: len(at_address[a]) for n in sorted(hooked) for a in addresses.get(n, ()) if len(at_address[a]) > 1}
+    print(f"hooked methods that share their code with others: {shared or 'none'}")
+    failed |= bool(shared)
 
 print("FAILED" if failed else "All tests passed")
 sys.exit(failed)

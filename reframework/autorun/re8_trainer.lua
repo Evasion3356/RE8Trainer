@@ -84,6 +84,7 @@ local cfg = {
     move_speed = 1.0,
     game_speed = 1.0,
     character = 1,         -- index into CHARACTERS
+    normal_size = false,   -- Lady Dimitrescu as tall as everyone else
     character_all = false, -- also in the prologue, Chris's section and the ending
     esp = false,
     esp_box = true,
@@ -103,6 +104,7 @@ local cfg = {
     triggerbot = false,
     trigger_always = false, -- false: only while aiming a gun
     onslaught_ready = false, -- Mercenaries Chris
+    thrill_ready = false, -- Lady Dimitrescu
     hotkeys_enabled = true,
     show_window = true,
     keys = {
@@ -1147,6 +1149,18 @@ end
 -- N uses cost unit N-1, so the highest level is the number of cost units.
 local UPGRADE_NAMES = { "Power", "Rate of fire", "Reload speed", "Ammo capacity" }
 
+-- The gear of the Mercenaries characters is upgraded too, with stats of its own. Names as in the game.
+files.stats = {
+    [2259141504] = { "Straight punch", "Left hook" },             -- fists
+    [3043969894] = { "Power" },                                   -- knife of Mercenaries Chris
+    [118356972]  = { "Power", "Electric charge rate" },           -- hammer
+    [4086444265] = { "Power", "Projectiles", "Charge rate" },     -- scrap launcher
+    [60032368]   = { "Power", "Charge rate" },                    -- sawblades
+    [2585510061] = { "Power", "Thrill value" },                   -- claws
+    [1315928764] = { "Power", "Thrill value" },                   -- insects
+    [113467120]  = { "Power", "Thrill value", "Cooldown time" },  -- vanity
+}
+
 -- Attachments by the ID of the gun they fit. Mode copies without a prefab are skipped.
 local function build_parts()
     local specs = sdk.get_managed_singleton("app.ItemSpecification")
@@ -1183,31 +1197,38 @@ end
 local function read_upgrades(item, work)
     local spec = item:call("get_spec")
     local weapon = spec and spec:call("get_weapon")
-    if not weapon or not weapon:call("get_IsGunSpec") then return nil end
-    local performance = weapon:call("get_performance")
+    local names, gear = files.stats[work:call("get_itemID")], nil
+    if names then
+        gear = sdk.get_managed_singleton("app.ItemSpecification"):call("findCustomSpec", work:call("get_itemID"))
+        if not gear then return nil end
+    elseif not weapon or not weapon:call("get_IsGunSpec") then
+        return nil
+    end
+    local performance = gear or weapon:call("get_performance")
     local costs = performance and performance:call("get_customCostUnits")
+    names = names or UPGRADE_NAMES
     local levels = work:call("get_customParameterWork")
     if not costs or not levels then return nil end
 
     local stats = {}
-    for i = 0, math.min(costs:call("get_Count"), levels:call("get_Count"), #UPGRADE_NAMES) - 1 do
+    for i = 0, math.min(costs:call("get_Count"), levels:call("get_Count"), #names) - 1 do
         local units = costs:call("get_Item", i):call("get_units")
         local max = units and units:call("get_Count") or 0
         if max > 0 then
             stats[#stats + 1] = {
                 index = i,
-                name = UPGRADE_NAMES[i + 1],
+                name = names[i + 1],
                 level = levels:call("get_Item", i):call("get_customizedLevel"),
                 max = max,
             }
         end
     end
-    local parts = read_parts(work)
+    local parts = gear and {} or read_parts(work)
     -- IsGunSpec is also true for crafting materials, so check what the item really is.
     if #stats == 0 and #parts == 0 and not item:get_type_definition():is_a("app.WeaponGunCore") then return nil end
     return {
         name = display_name(work:call("get_itemID"), spec:call("get_basic")),
-        work = work, stats = stats, parts = parts,
+        id = work:call("get_itemID"), work = work, stats = stats, parts = parts, gear = gear,
     }
 end
 
@@ -1237,8 +1258,16 @@ local function set_upgrades(work, pick)
         end
     end
     if not changed then return end
+    if gun.gear then
+        -- The game skips stats at level 0 and would leave them upgraded.
+        for _, stat in ipairs(gun.stats) do
+            if stat.index == 0 then item:call("set_parameter_0", gun.gear:call("get_baseSpec_0"))
+            elseif stat.index == 1 then item:call("set_parameter_1", gun.gear:call("get_baseSpec_1"))
+            else item:call("set_parameter_2", gun.gear:call("get_baseSpec_2")) end
+        end
+    end
     item:call("makeCustomParameter") -- what the shop calls: recalculates and applies
-    clamp_magazine(work)
+    if not gun.gear then clamp_magazine(work) end
     last_message = "Upgrades changed: " .. gun.name
 end
 
@@ -2212,6 +2241,149 @@ for type_name, method_name in pairs({
     end, function(ret) return ret end)
 end
 
+-- Lady Dimitrescu only knows how to use her wine and her other own item. With a First Aid Med nothing
+-- happened, but it stayed in use for ever, and she could not use anything again. So it heals at once.
+files.med = { id = 1429493426, own = { [1891481253] = true, [3064244992] = true } }
+function files.med.use(item)
+    if not player or player.damage:call("get_health") >= player.damage:call("get_maxHealth") then return end
+    if not item:call("use", player.go) then return end
+    player.inventory:call("reduceItem(app.ItemCore.InstanceWork, System.Int32, System.Boolean)",
+        item:call("get_work"), 1, false)
+    log.info("[re8_trainer] used a healing item")
+end
+
+function files.med.release()
+    if not player or player.swapped ~= "dimitrescu" or player.med_checked then return end
+    local equip = player.container:call("get_equipController")
+    if not equip then return end
+    player.med_checked = true
+    local item = equip:call("get_usingItem")
+    if item and not files.med.own[item:call("get_work"):get_field("ItemID")] then
+        equip:call("set_usingItem", nil)
+        log.info("[re8_trainer] released a stuck healing item")
+    end
+end
+
+hook("app.PlayerItemUsePl6000", "useItem", function(args)
+    local ok, skip = pcall(function()
+        local item = sdk.to_managed_object(args[3])
+        if not item or files.med.own[item:call("get_work"):get_field("ItemID")] then return false end
+        queue(function() files.med.use(item) end)
+        return true
+    end)
+    if ok and skip then return sdk.PreHookResult.SKIP_ORIGINAL end
+end, function(ret) return ret end)
+
+-- Her heal key looks for her own items only. Give it a First Aid Med when it finds none. Only when she
+-- is hurt: the same key raises her pipe, for the insects and daughters.
+hook("app.PlayerItemUsePl6000", "findQuickUseItem", nil, function(ret)
+    if sdk.to_int64(ret) ~= 0 then return ret end
+    local ok, item = pcall(function()
+        if player.damage:call("get_health") >= player.damage:call("get_maxHealth") then return nil end
+        local found
+        each(player.inventory:call("findItems", files.med.id, false, false), function(i) found = found or i end)
+        return found
+    end)
+    return ok and item and sdk.to_ptr(item) or ret
+end)
+
+-- Her Thrill gauge starts to drain 10 seconds after it was filled. Her wine stops that for a while with
+-- GaugeStopTimer, so this does the same.
+function files.fill_thrill(seconds)
+    if not player or player.swapped ~= "dimitrescu" then return end
+    local gauge = player.container:call("get_characterCore"):call("get_VampireSystem")
+    if not gauge then return end
+    local full = gauge:get_field("MaxGaugeUpperLimit")
+    if gauge:get_field("CurrentGaugeValue") < full then gauge:call("addGaugeValue", full) end
+    if gauge:get_field("GaugeStopTimer") < seconds then gauge:set_field("GaugeStopTimer", seconds) end
+end
+
+-- Lady Dimitrescu is a normal body scaled by 1.5, and the game scales all her animations with it. In
+-- the story's scripted scenes that puts her camera in the ceiling and leaves her inside walls, so she
+-- is of normal size during those, and while crouching, to fit through what everyone else crawls
+-- through. Her own grabs are made for her full size.
+-- She cannot crawl or squeeze through gaps either: she has no animations for it. So crouching makes
+-- her as low as the others are when crawling, with her eyes below 0.8 m, and gaps make her thin.
+-- Heights and widths are of everyone else's collision; hers is 2.45 m high.
+files.size = { full = 1.5, height = 1.8, low = 0.65, low_height = 0.8, radius = 0.4, thin = 0.15 }
+function files.size.is_low()
+    return player ~= nil and player.swapped == "dimitrescu" and player.status:call("get_isCrouch") == true
+end
+
+function files.size.set(size)
+    player.go:call("get_Transform"):call("set_LocalScale", Vector3f.new(size, size, size))
+    if player.size then log.info(string.format("[re8_trainer] size %.2f", size)) end
+    player.size = size
+end
+
+function files.size.update()
+    if not player or player.swapped ~= "dimitrescu" then return end
+    local low = files.size.is_low()
+    local size = low and files.size.low or cfg.normal_size and 1.0 or files.size.full
+    if player.status:call("get_isEventActionActive") and not player.status:call("get_isClawGrappleAction")
+        and not player.container:call("get_characterCore"):call("isPlayingGrapple") then
+        size = 1.0
+    end
+    if player.size ~= size then files.size.set(size) end
+    local move = player.container:call("get_moveController")
+    if not move then return end
+    -- Doorways are made for the others. The original height is what she needs to stand up again.
+    if move:call("get_OriginalControllerHeight") > files.size.height then
+        move:call("set_OriginalControllerHeight", files.size.height)
+    end
+    if move:call("get_ControllerHeight") > files.size.height then
+        move:call("setCharacterControllerHeight", files.size.height, 0.1) -- 0 would not be remembered
+    end
+    local body = move:get_field("CharacterController")
+    if player.gap and os.clock() > player.gap then player.gap = nil end
+    if body and player.gap then
+        body:call("set_Radius", files.size.thin)
+        player.thin = true
+    elseif body and player.thin then
+        body:call("set_Radius", files.size.radius)
+        player.thin = nil
+    end
+    if low then
+        -- Turning off the second collision makes her collision as high as when standing, so do it first.
+        if move:call("get_IsSubAdjust") then move:call("set_IsSubAdjust", false) end
+        if body and body:call("get_Height") > files.size.low_height + 0.01 then
+            body:call("set_Height", files.size.low_height)
+        end
+    end
+end
+
+-- Only she gets a second collision, around her head when crouching and in front of her when her claws
+-- are near a wall. The latter also made her too high to crawl through anything.
+hook("app.PlayerCorePl6000", "enableSubAdiust", function()
+    local ok, low = pcall(files.size.is_low)
+    if ok and low then return sdk.PreHookResult.SKIP_ORIGINAL end
+end, function(ret) return ret end)
+
+-- The game asks her to squeeze through a gap, and she does nothing with it. It lasts for as long as
+-- she is in the area of the gap. Do not hook her requestSideWalkEnd: it is empty, and the compiler
+-- made one function of all 45,000 empty methods in the game.
+hook("app.PlayerMovementPl6000", "requestSideWalk", function()
+    if not player or player.swapped ~= "dimitrescu" then return end
+    if not player.gap then log.info("[re8_trainer] thin for a gap") end
+    player.gap = os.clock() + 20
+end, function(ret) return ret end)
+hook("app.PlayerSideWalkArea", "onOverlappingSync", function()
+    if player and player.gap then player.gap = os.clock() + 0.5 end
+end, function(ret) return ret end)
+
+-- A prompt shows when the camera is within reach of it. At full size her eyes are too high for many
+-- of them, so they are looked for from a normal height.
+files.size.eyes = 0.8 -- metres above everyone else's
+hook("app.InteractManager", "GetNearestInteractObj", function(args)
+    guarded("prompts", function()
+        if not player or player.size ~= files.size.full or sdk.to_int64(args[6]) & 1 == 1 then return end -- 6: crouching
+        local from = sdk.to_valuetype(args[4], "via.vec3")
+        from:set_field("y", from:get_field("y") - files.size.eyes)
+        files.size.from = from -- the game reads it after this hook
+        args[4] = sdk.to_ptr(from:address())
+    end)
+end, function(ret) return ret end)
+
 -- Switching his Magnetic Field needs the ability manager of The Mercenaries, only to change his
 -- speed. The story has none, so the switch failed every frame and he stayed in the wind-up for good.
 -- This is the same switch without the manager.
@@ -2385,6 +2557,57 @@ function files.register_icons()
 end
 
 -- Gives the character what is missing, also when the story takes it away.
+-- What only The Mercenaries sells comes back by itself, one at a time.
+files.refills = { [1839283402] = true, [1891481253] = true, every = 60 } -- flashbangs, wine
+
+-- Adds up to `count` of a kit item, never more than the kit has.
+function files.refill(item, count)
+    local inventory = player.inventory
+    local missing = item[3] - inventory:call("getTotalStackSize", item[1], false, false)
+    count = math.min(count, missing)
+    if count <= 0 then return end
+    local work
+    each(inventory:call("get_items"), function(owned)
+        local w = owned:call("get_work")
+        if w and w:call("get_itemID") == item[1] and not w:call("get_isHidden") then work = w end
+    end)
+    if work then
+        work:call("set_stackSize", work:call("get_stackSize") + count)
+    else
+        -- With all quick slots taken this throws after adding the item, as in update_kit.
+        local manager = sdk.get_managed_singleton("app.InventoryManager")
+        pcall(manager.call, manager, "createAndAddItem", item[1], count, 0, 0)
+    end
+    log.info("[re8_trainer] refilled " .. count .. " " .. item[2])
+end
+
+function files.refill_all()
+    for _, item in ipairs(player and player.inventory and files.kits[player.swapped] or {}) do
+        if files.refills[item[1]] and player.given and player.given[item[1]] then files.refill(item, item[3]) end
+    end
+end
+
+-- Seconds since the last one came back. Pauses do not count.
+function files.update_refills(kit)
+    local now = os.clock()
+    local passed = math.min(now - (player.refilled_at or now), 2)
+    player.refilled_at = now
+    if not player.inventory or sdk.find_type_definition("app.PauseProxy"):get_method("get_isPause"):call(nil) then return end
+    player.waiting = player.waiting or {}
+    for _, item in ipairs(kit) do
+        local id = item[1]
+        if files.refills[id] and player.given[id] then
+            local full = player.inventory:call("getTotalStackSize", id, false, false) >= item[3]
+            local waited = full and 0 or (player.waiting[id] or 0) + passed
+            if waited >= files.refills.every then
+                waited = 0
+                files.refill(item, 1)
+            end
+            player.waiting[id] = waited
+        end
+    end
+end
+
 function files.update_kit()
     files.register_items()
     local kit = player and files.kits[player.swapped]
@@ -2417,8 +2640,11 @@ function files.update_kit()
             else
                 prefab:call("set_Standby", true)
             end
+        elseif item[4] then
+            player.given[id] = true -- came with the save
         end
     end
+    files.update_refills(kit)
 end
 
 -- PlayerComponent.isInputAttack and isInputAttackDown check everything that forbids firing
@@ -2593,6 +2819,9 @@ re.on_pre_application_entry("UpdateBehavior", function()
     guarded("buttons", update_buttons)
     guarded("rooms", files.update_rooms)
     guarded("weapons", files.update_kit)
+    guarded("size", files.size.update)
+    guarded("healing", files.med.release)
+    if cfg.thrill_ready then guarded("thrill", files.fill_thrill, 1.0) end
     guarded("projectile", files.free_projectile)
     guarded("flashbang", files.load_flash)
     if not files.icons_done then guarded("item icons", files.register_icons) end
@@ -2614,6 +2843,12 @@ re.on_script_reset(function()
     if open_menu then
         if open_menu.close then pcall(open_menu.close) end
         pcall(set_pause, false)
+    end
+    if player and player.size and player.size ~= files.size.full then pcall(files.size.set, files.size.full) end
+    if player and player.thin then
+        pcall(function()
+            player.container:call("get_moveController"):get_field("CharacterController"):call("set_Radius", files.size.radius)
+        end)
     end
     if speed_applied and player then try_call(player.order, "setMoveSpeedRate", 1.0) end
     if game_speed_applied then
@@ -2999,6 +3234,10 @@ local function page_player()
         if not (CHARACTERS[cfg.character] or {})[2] then return end
         ui.toggle("Whole story", "character_all",
             "Also the prologue, Chris's section and the ending. Scripted scenes there may get stuck.")
+        if CHARACTERS[cfg.character][2] == "dimitrescu" then
+            ui.toggle("Normal height", "normal_size",
+                "Makes her as tall as everyone else. Scripted scenes always do. Works at once.")
+        end
         if swap_files == false then
             ui.note("Character files not found. In REFramework, open LooseFileLoader, turn on Enable "
                 .. "and restart the game.", COLOR.bright)
@@ -3157,6 +3396,26 @@ local function draw_gun(i, gun)
     end
 end
 
+-- The gear of the Mercenaries characters is on their page, the rest under Weapons.
+function files.is_gear(gun)
+    if gun.gear then return true end
+    for _, item in ipairs(player and files.kits[player.swapped] or {}) do
+        if item[1] == gun.id then return true end
+    end
+    return false
+end
+
+function files.draw_guns(gear)
+    local shown = 0
+    for i, gun in ipairs(view.guns) do
+        if files.is_gear(gun) == gear then
+            shown = shown + 1
+            if imgui.tree_node(gun.name .. "##gun" .. i) then ui.scope(imgui.tree_pop, draw_gun, i, gun) end
+        end
+    end
+    return shown
+end
+
 local function page_weapons()
     ui.card("Add a weapon", function()
         if not view.weapons then ui.note("Weapon list not available yet.") return end
@@ -3170,10 +3429,8 @@ local function page_weapons()
         if weapon then ui.main_button("Add weapon", function() add_weapon(weapon) end) end
     end)
     ui.card("Upgrades and attachments", function()
-        if #view.guns == 0 then ui.note("No guns in the inventory.") end
-        for i, gun in ipairs(view.guns) do
-            if imgui.tree_node(gun.name .. "##gun" .. i) then ui.scope(imgui.tree_pop, draw_gun, i, gun) end
-        end
+        if files.draw_guns(false) == 0 then ui.note("No guns in the inventory.") end
+        if player and files.kits[player.swapped] then ui.note("Your character's own gear is under Mercenaries.") end
     end)
 end
 
@@ -3234,7 +3491,33 @@ local function page_shop()
     end)
 end
 
+-- For a Mercenaries character in the story, his gear. Otherwise the options for the mode itself.
 local function page_mercenaries()
+    local kit = player and files.kits[player.swapped]
+    local has_gear = false
+    for _, gun in ipairs(view.guns) do has_gear = has_gear or files.is_gear(gun) end
+    if kit or has_gear then
+        ui.card("Gear upgrades", function()
+            if files.draw_guns(true) == 0 then ui.note("The gear is not in the inventory yet.") end
+        end)
+    end
+    if player and player.swapped == "dimitrescu" then
+        ui.card("Thrill gauge", function()
+            ui.note("Fills when her attacks hit, and empties when she is hit or stops attacking. Once it is full, "
+                .. "hold left Ctrl and press left Alt for a daughter.")
+            ui.buttons({ { "Fill Thrill gauge", function() files.fill_thrill(30.0) end } })
+            ui.toggle("Thrill always full", "thrill_ready", "Keeps the gauge full.")
+        end)
+    end
+    if kit then
+        ui.card("Supplies", function()
+            ui.note(player.swapped == "dimitrescu" and "Wine comes back by itself, one a minute, up to two."
+                or "Flashbangs come back by themselves, one a minute, up to two.")
+            ui.buttons({ { "Refill now", files.refill_all } })
+        end)
+        ui.note("The options for The Mercenaries itself show up here when you play that mode.")
+        return
+    end
     ui.card("Before you play", function()
         ui.note("Scores made with these may be sent to RE NET. Turn them off for real records.", COLOR.bright)
     end)

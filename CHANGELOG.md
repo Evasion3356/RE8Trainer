@@ -10,9 +10,12 @@
 - Characters chosen with "Play as" keep their hands when the story injures Ethan.
 - ESP, aimbot and triggerbot now ignore the Duke, who showed up as em4070.
 - The Mercenaries characters get their weapons in the story: Chris's fists, handgun, rifle and knife, Heisenberg's hammer, scrap launcher, sawblades, flashbangs and Magnetic Field, Lady Dimitrescu's claws, vanity, insects and wine. These items are stored in your saves.
+- The Mercenaries characters' gear can be upgraded on the Mercenaries page, with the stats and levels it has in The Mercenaries.
+- Flashbangs and Lady Dimitrescu's wine come back one a minute, up to two. "Refill now" on the same page gives them at once.
 - Fixed the empty world around characters that load slowly.
 - Fixed Heisenberg getting stuck while turning on Magnetic Field.
 - Fixed Heisenberg getting stuck some time after healing.
+- Lady Dimitrescu is of normal height during scripted scenes, which put her in ceilings and walls, and lower while crouching. She has no animations for crawling and squeezing, so she crouches through low passages and walks through gaps. First Aid Meds heal her at once, also with the heal key when she has no wine left. "Normal height" keeps her at normal height all the time. The Mercenaries page can fill her Thrill gauge or keep it full.
 - Fixed Heisenberg's abilities, which never applied, and Lady Dimitrescu's Thrill gauge.
 - Play as (experimental): play the story as Chris, Mercenaries Chris, Heisenberg or Lady Dimitrescu. Needs LooseFileLoader turned on in REFramework.
 

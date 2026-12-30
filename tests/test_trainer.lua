@@ -131,6 +131,17 @@ click("Max all##gun1") eq(lv(),"5,3,2,4","max all, stat without upgrades untouch
 tick() ui() click("+##gun1_3") eq(LV[4],4,"cannot exceed max")
 FULL=10 click("Stock##gun1") eq(lv(),"0,0,2,0","back to stock") eq(GW.inc,10,"magazine clamped to new capacity")
 INV=false click("Max all##gun1") eq(lv(),"0,0,2,0","sold gun ignored") INV=true
+-- the hammer: levels from the list of The Mercenaries, stats of its own, level 0 resets the value
+do local specs2=S["app.ItemSpecification"].m local old,id,mk,full=specs2.findCustomSpec,gwork.m.get_itemID,gitem.m.makeCustomParameter,GW.inc
+local param,labels={[0]=440,300},{} local text=imgui.text imgui.text=function(t) labels[t]=true return text(t) end
+specs2.findCustomSpec=function(i) eq(i,118356972,"asked for the hammer") return obj("cs",{get_customCostUnits=list{units(5),units(3)},get_baseSpec_0=240,get_baseSpec_1=150}) end
+gitem.m.set_parameter_0=function(v) param[0]=v end gitem.m.set_parameter_1=function(v) param[1]=v end gwork.m.get_itemID=118356972
+gitem.m.makeCustomParameter=function() if LV[1]>0 then param[0]=240+40*LV[1] end if LV[2]>0 then param[1]=100+100*LV[2] end end
+tick() ui() tick() ui() eq(labels["Electric charge rate"],true,"named as in the game") eq(labels["Rate of fire"],nil,"not like a gun")
+do local seen,node,page={},imgui.tree_node,nil imgui.tree_node=function(l) seen[l]=(seen[l] or 0)+1 return node(l) end ui() imgui.tree_node=node eq(seen["LEMI##gun1"],1,"on one page only") end
+click("Max all##gun1") eq(lv(),"5,3,2,0","all levels") eq(param[0],440,"power applied") tick() ui()
+click("-##gun1_0") eq(param[0],400,"one less") eq(param[1],400,"the other kept") tick() ui() click("Stock##gun1") eq(lv(),"0,0,2,0","stock") eq(param[0],240,"power reset") eq(param[1],150,"and charge rate")
+imgui.text=text specs2.findCustomSpec,gwork.m.get_itemID,gitem.m.makeCustomParameter=old,id,mk tick() ui() tick() ui() end
 do local find=inv.m.findItems HIDDEN=nil SIGHT=nil
 local sight=obj("sight",{get_work=obj("sw",{set_isHidden=function(v) HIDDEN=v end,get_isHidden=function() return HIDDEN end})})
 inv.m.findItems=function(id) if id==30 then return list{SIGHT} end return find(id) end
@@ -489,6 +500,15 @@ bag={} step() eq(bag[FISTS],1,"back again after the story takes it")
 bag={} made={} load("Blank/trainer_heisenberg_c02_tps/x",H) step() eq(bag[HAMMER],1,"Heisenberg's hammer") eq(#made,6,"all his items") eq(bag[1173413721],1,"with the flashbang launcher") eq(bag[1839283402],2,"and two flashbangs")
 bag={} made={} load("Blank/trainer_dimitrescu_c02/x",H) step() eq(bag[CLAWS],1,"Dimitrescu's claws") eq(bag[WINE],2,"and wine") eq(#made,4,"all her items") bag[WINE]=nil step() eq(bag[WINE],nil,"used up wine is not replaced")
 eq(ERR,nil,"no errors with items") 
+-- flashbangs come back one a minute, up to two, and at once with the button
+do local FL=1839283402 local total,items=inv.m.getTotalStackSize,inv.m.get_items
+inv.m.getTotalStackSize=function(id) return bag[id] or 0 end
+inv.m.get_items=function() local t={} if bag[FL] then t[1]=obj("i",{get_work=obj("w",{get_itemID=FL,get_isHidden=false,get_stackSize=bag[FL],set_stackSize=function(n) bag[FL]=n end})}) end return list(t) end
+bag={} made={} load("Blank/trainer_heisenberg_c02_tps/x",H) step() eq(bag[FL],2,"starts with two") bag[FL]=1 for _=1,28 do step() end eq(bag[FL],1,"not before a minute")
+for _=1,4 do step() end eq(bag[FL],2,"one back") for _=1,40 do step() end eq(bag[FL],2,"never more") bag[FL]=nil for _=1,32 do step() end eq(bag[FL],1,"back from none, one at a time") for _=1,32 do step() end eq(bag[FL],2,"then the second")
+bag[FL]=nil saved.x=nil click("Refill now") eq(bag[FL],2,"the button gives both") bag[FL]=1 click("Refill now") eq(bag[FL],2,"or what is missing") eq(ERR,nil,"no errors with refills")
+do local b,seen=imgui.button,{} imgui.button=function(l,...) seen[l]=true return b(l,...) end ui() eq(seen["Max score"],nil,"options of the mode are hidden for him") load("Level/c02_Player/x",E) step() seen={} ui() eq(seen["Max score"],true,"and shown for Ethan") eq(seen["Refill now"],nil,"who has no supplies") imgui.button=b end
+inv.m.getTotalStackSize,inv.m.get_items=total,items end
 -- adding works but the game throws afterwards, with all quick slots taken
 do local im=S["app.InventoryManager"] local add=im.m.createAndAddItem im.m.createAndAddItem=function(...) add(...) error("Invoke threw an exception") end
 bag={} made={} load("Blank/trainer_heisenberg_c02/x",H) step() eq(#made,6,"all items at once") eq(ERR,nil,"and nothing reported") im.m.createAndAddItem=add end
@@ -507,6 +527,43 @@ local use=obj("use",{}) use.get_field=function(_,f) if f=="isUseItemCompleted" t
 local cleanup=hooks["<processUseItem>b__3"] eq(cleanup~=nil,true,"healing cleanup is hooked") ERR=nil load("Blank/trainer_heisenberg_c02_tps/x",H) step()
 item=obj("item",{}) eq(cleanup[1]({0,use.addr}),nil,"the first cleanup runs") eq(done,true,"unchanged") item=nil eq(cleanup[1]({0,use.addr}),nil,"the second runs too") eq(done,false,"but does not ask for the item") cleanup[1]({0,use.addr}) eq(said,1,"once")
 eq(cleanup[2](7),7,"result kept") eq(ERR,nil,"without errors") cont.m.get_equipController=oldeq end
+-- Lady Dimitrescu is a scaled up body: normal size in scripted scenes, full size otherwise
+do local near=hooks.GetNearestInteractObj local wide,body=0.4,1.8 local crouch,head,stand,oldcrouch=false,false,2.45,status.m.get_isCrouch status.m.get_isCrouch=function() return crouch end local y,event,claw,grab,height,sizes=-7.01,false,false,false,2.45,{} local oldvt,oldev=sdk.to_valuetype,status.m.get_isEventActionActive
+sdk.to_valuetype=function(p,t) assert(p==700 and t=="via.vec3") local v={y=y} return {get_field=function(_,f) return v[f] end,set_field=function(_,f,n) v[f]=n end,address=function() return v end} end
+status.m.get_isEventActionActive=function() return event end status.m.get_isClawGrappleAction=function() return claw end
+local oldcore,oldmove,oldtr=cont.m.get_characterCore,cont.m.get_moveController,tr.m.set_LocalScale
+cont.m.get_characterCore=obj("core",{isPlayingGrapple=function() return grab end}) cont.m.get_moveController=obj("move",{get_ControllerHeight=function() return height end,setCharacterControllerHeight=function(h,s) eq(s>0,true,"or the game forgets it") height=h end,get_OriginalControllerHeight=function() return stand end,set_OriginalControllerHeight=function(h) stand=h end,get_IsSubAdjust=function() return head end,set_IsSubAdjust=function(v) head=v body=stand end},{CharacterController=obj("body",{get_Height=function() return body end,set_Height=function(h) body=h end,set_Radius=function(r) wide=r end})})
+tr.m.set_LocalScale=function(v) assert(v.x==v.y and v.y==v.z) sizes[#sizes+1]=v.x end
+local function said() local r=table.concat(sizes,",") sizes={} return r end
+local function from(crouch) local a={0,1,2,700,0,crouch or 0} near[1](a) return a[4]==700 and y or a[4].y end
+load("Blank/trainer_dimitrescu_c02/x",H) ERR=nil tick() eq(said(),"1.5","full size when free") eq(height,1.8,"but fits through doors") height=1.0 tick() eq(height,1.0,"crouching left alone") eq(stand,1.8,"stands up where others can")
+head=true tick() eq(head,true,"her other collision is kept") crouch=true tick() eq(said(),"0.65","crouches as low as others crawl") eq(head,false,"without the one around her head") eq(body,0.8,"and low enough") body=1.8 tick() eq(body,0.8,"kept low") body=0.5 tick() eq(body,0.5,"never raised") event=true tick() eq(said(),"1.0","normal size in a scene, even crouching") event=false tick() eq(said(),"0.65","and low again") local second=hooks.enableSubAdiust[1] eq(second({0,1}),"skip","no second collision") crouch=false body=1.8 eq(second({0,1}),nil,"allowed when standing") tick() eq(body,1.8,"standing is left alone") tick() eq(said(),"1.5","and stands up tall")
+eq(hooks.requestSideWalkEnd,nil,"no hook on the empty function") local clock,at=os.clock,os.clock() os.clock=function() return at end local squeeze,inside=hooks.requestSideWalk[1],hooks.onOverlappingSync[1] inside({0,1}) tick() eq(wide,0.4,"the area alone does nothing") eq(squeeze({0,1}),nil,"the gap request runs") tick() eq(wide,0.15,"thin in a gap") for _=1,100 do at=at+0.4 inside({0,1}) tick() end eq(wide,0.15,"for as long as she is in it") at=at+0.6 tick() eq(wide,0.4,"wide after it")
+squeeze({0,1}) tick() at=at+21 tick() eq(wide,0.4,"not thin for ever") squeeze({0,1}) tick() cbs.on_script_reset() eq(wide,0.4,"wide on reset") at=at+21 tick() os.clock=clock said()
+eq(math.abs(from()+7.81)<0.001,true,"prompts from a normal height") eq(from(1),-7.01,"not while crouching") eq(near[2](5),5,"prompt kept")
+event=true tick() tick() eq(said(),"1.0","normal size in a scene, once") eq(from(),-7.01,"with normal eyes") event=false tick() eq(said(),"1.5","full size again")
+event=true claw=true tick() eq(said(),"","her own grab at full size") claw=false grab=true tick() eq(said(),"","however it is reported") grab=false tick() said() cbs.on_script_reset() eq(said(),"1.5","full size on reset")
+event=false tick() said() saved.normal_size=true tick() eq(said(),"1.0","always normal size when asked") saved.normal_size=false tick() eq(said(),"1.5","and back")
+event=true height=2.45 stand=2.45 crouch=true head=true body=1.8 load("Blank/trainer_heisenberg_c02_tps/x",H) tick() eq(from(),-7.01,"not for Heisenberg") load("Level/c02_Player/x",E) tick() eq(from(),-7.01,"nor for Ethan") eq(said(),"","their size is untouched") eq(height,2.45,"and their height") eq(stand,2.45,"and what they need to stand") eq(head,true,"and their collision") eq(body,1.8,"however low") eq(hooks.enableSubAdiust[1]({0,1}),nil,"nothing skipped") squeeze({0,1}) tick() eq(wide,0.4,"nor thin") eq(ERR,nil,"no errors with size")
+sdk.to_valuetype=oldvt status.m.get_isEventActionActive=oldev status.m.get_isClawGrappleAction=nil status.m.get_isCrouch=oldcrouch cont.m.get_characterCore,cont.m.get_moveController,tr.m.set_LocalScale=oldcore,oldmove,oldtr end
+-- Lady Dimitrescu has no code for a First Aid Med: it heals at once, and one that is stuck is released
+do local REDUCE="reduceItem(app.ItemCore.InstanceWork, System.Int32, System.Boolean)" local usehook,find=hooks.useItem[1],hooks.findQuickUseItem[2]
+local oldeq,oldhp,oldfind,oldred,oldtp=cont.m.get_equipController,pd.m.get_health,inv.m.findItems,inv.m[REDUCE],sdk.to_ptr
+local using,hp,reduced,found=nil,100.0,{},{} sdk.to_ptr=function(v) return v end
+local function thing(id) local t={n=0,ok=true} t.work=obj("work",{},{ItemID=id}) t.o=obj("thing",{get_work=t.work,use=function(g) assert(g==go,"used by the player") t.n=t.n+1 return t.ok end}) return t end
+local med,wine=thing(1429493426),thing(1891481253)
+local eqc=obj("equip",{get_usingItem=function() return using end,set_usingItem=function(i) using=i end,get_equipWeaponRight=nil}) cont.m.get_equipController=function() return eqc end
+pd.m.get_health=function() return hp end inv.m.findItems=function(id,hidden) eq(id,1429493426,"looks for meds") eq(hidden,false,"not hidden ones") return list(found) end inv.m[REDUCE]=function(w,n) reduced[#reduced+1]=w eq(n,1,"one at a time") end
+local function again() PL=false tick() PL=true load("Blank/trainer_dimitrescu_c02/x",H) tick() end
+ERR=nil using=med.o again() eq(using,nil,"a stuck med is released") using=wine.o again() eq(using,wine.o,"wine in use is left alone") using=nil
+hp=40.0 eq(usehook({0,1,wine.o.addr}),nil,"her wine is the game's own") eq(usehook({0,1,med.o.addr}),"skip","a med is ours") eq(med.n,0,"not inside the hook") tick() eq(med.n,1,"it heals") eq(#reduced,1,"one is used up") eq(reduced[1],med.work,"that one")
+hp=100.0 usehook({0,1,med.o.addr}) tick() eq(med.n,1,"not at full health") hp=40.0 med.ok=false usehook({0,1,med.o.addr}) tick() eq(med.n,2,"tried") eq(#reduced,1,"but kept when it did nothing")
+local thrill={CurrentGaugeValue=0.0,MaxGaugeUpperLimit=1000.0,GaugeStopTimer=0.0} local vs=obj("vampire",{addGaugeValue=function(v) thrill.CurrentGaugeValue=thrill.CurrentGaugeValue+v end},thrill) local ch=cont.m.get_characterCore local oldvs=ch.m.get_VampireSystem ch.m.get_VampireSystem=vs
+tick() eq(thrill.CurrentGaugeValue,0.0,"Thrill is left alone") click("Fill Thrill gauge") eq(thrill.CurrentGaugeValue,1000.0,"the button fills it") eq(thrill.GaugeStopTimer,30.0,"and holds it") click("Fill Thrill gauge") eq(thrill.CurrentGaugeValue,1000.0,"not beyond full")
+thrill.CurrentGaugeValue=750.0 thrill.GaugeStopTimer=0.0 set("Thrill always full",true) tick() eq(thrill.CurrentGaugeValue>=1000.0,true,"kept full") eq(thrill.GaugeStopTimer,1.0,"without draining") set("Thrill always full",false) thrill.CurrentGaugeValue=0.0 tick() eq(thrill.CurrentGaugeValue,0.0,"until turned off") ch.m.get_VampireSystem=oldvs
+eq(find(0),0,"nothing to use") found={med.o} eq(find(0),med.o,"the heal key takes a med") eq(find(77),77,"her own items go first") hp=100.0 eq(find(0),0,"no med at full health") hp=40.0 eq(ERR,nil,"no errors healing her")
+cont.m.get_equipController,pd.m.get_health,inv.m.findItems,inv.m[REDUCE],sdk.to_ptr=oldeq,oldhp,oldfind,oldred,oldtp PL=false tick() PL=true tick() end
+
 -- his Magnetic Field switches without the manager only The Mercenaries has
 do local fd2=sdk.find_type_definition local manager,log2,mode,dash=nil,{},nil,0 local function note(n) return function(...) local t={n} for _,v in ipairs{...} do t[#t+1]=tostring(v) end log2[#log2+1]=table.concat(t," ") end end
 local function said2() local r=table.concat(log2,", ") log2={} return r end

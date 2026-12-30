@@ -25,7 +25,7 @@ Settings are saved in `reframework/data/re8_trainer.json`.
 | Weapons | Add weapons, change upgrades, add or remove attachments |
 | Items | Add items, edit stacks, discard items, craft without materials, add all crafting recipes |
 | Money and shop | Add Lei and CP, open the save menu and the Duke's shop anywhere, unlock everything the Extra Content Shop sells for CP |
-| Mercenaries | Infinite time, add time, endless combo, goal without kills, score multiplier, max score |
+| Mercenaries | Infinite time, add time, endless combo, goal without kills, score multiplier, max score. In the story: gear upgrades and supplies of the character you play as |
 | Hotkeys | Rebind or disable the hotkeys |
 | Status | Which hooks attached, and the last error |
 
@@ -35,16 +35,18 @@ Default hotkeys, on the numpad: **1** god mode, **2** no reload, **3** unlimited
 
 ## Play as someone else (experimental)
 
-**Player → Play as** lets you play the story as Chris, Mercenaries Chris, Heisenberg or Lady Dimitrescu. It is new and barely tested.
+**Player → Play as** lets you play the story as Chris, Mercenaries Chris, Heisenberg or Lady Dimitrescu. It is new and barely tested. Lady Dimitrescu shrinks to normal height for scripted scenes, and crouches through passages others crawl through. **Normal height** keeps her small all the time. She has no animations for pushing shelves or riding the boat, so play those parts as someone else.
 
 1. In REFramework, open **LooseFileLoader**, turn on **Enable** and restart the game. This is needed once, so that the game sees the `natives` folder from the zip.
 2. Back up your save, pick a character, then load a save.
 
 It covers the village up to Heisenberg. "Whole story" adds the prologue, Chris's section and the ending. Cutscenes still show Ethan, and scripted moments made for him may get stuck. The Mercenaries characters are always in first person. If a character does not load, the usual one does.
 
-The Mercenaries characters get their own weapons from that mode. So far only Mercenaries Chris has been tested with them. **They are stored in your saves**, so use a separate save: loading it without the trainer, or as someone else, may not work.
+The Mercenaries characters get their own weapons from that mode. So far only Mercenaries Chris and Heisenberg have been tested with them. The **Mercenaries** page upgrades them. Flashbangs and wine come back one a minute, up to two; **Refill now** on that page gives them at once. **They are stored in your saves**, so use a separate save: loading it without the trainer, or as someone else, may not work.
 
 Mercenaries Chris punches instead of blocking, as in his own mode: **Space** is the left hook, **middle mouse** the straight punch, and **left Alt** starts Onslaught when its gauge is full. These are the default keys. On a controller the hook and healing share a button: he heals when hurt and carrying a First Aid Med, and punches otherwise.
+
+Lady Dimitrescu slashes with the mouse buttons and throws her vanity with **R**. Hold **left Ctrl** to raise her pipe, then press **Space** for insects or **left Alt** for a daughter, who only comes when the Thrill gauge is full. **Mercenaries** in the menu can fill it. Left Ctrl also heals when she is hurt.
 
 ## Abilities
 

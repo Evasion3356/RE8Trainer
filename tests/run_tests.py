@@ -35,6 +35,15 @@ except Exception as e:
     failed = True
 
 if args.sdk:
+    types = set(re.findall(r"^T (\S+) ", args.sdk.read_text(encoding="utf-8"), re.M))
+    named = set(re.findall(r'"((?:app|via)\.[A-Za-z0-9_.`]+)"', SCRIPT.read_text(encoding="utf-8")))
+    # Resource types are not in the dump, only their holders are.
+    resources = set(re.findall(r'create_resource\("([\w.]+)"', SCRIPT.read_text(encoding="utf-8")))
+    named = {name + "Holder" if name in resources else name for name in named}
+    unknown = sorted(named - types)
+    print(f"{len(named)} game types named, missing from the dump: {unknown or 'none'}")
+    failed = failed or bool(unknown)
+
     methods = re.findall(r"^  M .*?([\w.<>|]+)\((.*)\)$", args.sdk.read_text(encoding="utf-8"), re.M)
     known = {name for name, _ in methods}
     source = SCRIPT.read_text(encoding="utf-8")

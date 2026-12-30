@@ -42,7 +42,7 @@ local abilities = {
             { "ability_auto_onslaught", 3079449289, "Auto Onslaught", "The Onslaught gauge fills over time." },
             { "ability_absolute_onslaught", 3524731863, "Absolute Onslaught", "Onslaught lasts longer." },
         } },
-        { title = "Heisenberg", status = "app.PlayerStatusPl4000", character = 4, list = {
+        { title = "Heisenberg", status = "app.Pl4000Status", character = 4, list = {
             { "ability_iron_will", 3110813234, "Iron Will", "No flinching while slamming the hammer or charging projectiles." },
             { "ability_electro_static_shuffle", 591549576, "Electro-static Shuffle", "Much faster movement, except while Magnetic Field is active." },
             { "ability_speedy_swing", 224434091, "Speedy Swing", "The hammer swings faster." },
@@ -257,6 +257,7 @@ local function resolve_player()
                 go = go,
                 -- Chris from the Mercenaries, played in the story
                 merc_chris = path:find("trainer_mercchris", 1, true) ~= nil,
+                swapped = path:match("trainer_(%a+)_"), -- which of our characters
                 stand_in = stand_in,
                 container = container,
                 damage = damage,
@@ -575,18 +576,25 @@ function files.get(type_name, path, list)
     return nil
 end
 
--- Mercenaries Chris creates the bar for his Onslaught gauge when he loads, and without the bar
--- Onslaught fails. The story does not know that bar until this list is registered.
-function files.gauge_bar_ready()
+-- The Mercenaries characters create their HUD when they load: Mercenaries Chris the bar of his
+-- Onslaught gauge, without which it fails, and Lady Dimitrescu her Thrill gauge. The story does
+-- not know those until this list is registered. By the name of our folders: app.GUIName
+files.bars = {
+    mercchris = 0xE2E93FE2,  -- RogueAwakeningGauge
+    dimitrescu = 2170532026, -- RogueTensionGauge
+    heisenberg = 3654631011, -- RogueReticle; his other displays come with his scene
+}
+
+function files.gauge_bar_ready(id)
     local manager = sdk.get_managed_singleton("app.GUIManager")
-    local bar = manager:call("findGUIData", 0xE2E93FE2) -- app.GUIName.RogueAwakeningGauge
+    local bar = manager:call("findGUIData", id)
     if not bar then
         local holder = files.get("app.GUIPrefabHolder",
             "_GE/GameFlow/Mercenaries/System/UserData/GUIPrefabHolderRogueGE.user", "Units")
         if not holder then return false end
         manager:call("register(app.GUIPrefabHolder)", holder)
-        bar = manager:call("findGUIData", 0xE2E93FE2)
-        if not bar then error("the Onslaught bar is not in its file") end
+        bar = manager:call("findGUIData", id)
+        if not bar then error("it is not in its file") end
     end
     local prefab = bar:call("get_prefab")
     if prefab:call("get_Ready") then return true end
@@ -617,11 +625,12 @@ local function prepare_swap(sac)
         swap.leaving, swap.deadline = false, os.clock() + INDEX_WAIT
     end
     if not swap.name or swap.folder then return false end
-    if swap.name:find("mercchris", 1, true) and not swap.bar_done then
-        local ok, ready = pcall(files.gauge_bar_ready)
+    local bar = files.bars[swap.name:match("^trainer_(%a+)_")]
+    if bar and not swap.bar_done then
+        local ok, ready = pcall(files.gauge_bar_ready, bar)
         if ok and not ready and os.clock() < swap.deadline then return true end
         if not ok or not ready then
-            last_error = "no Onslaught bar: " .. (ok and "it did not load" or tostring(ready))
+            last_error = "no gauge on the HUD: " .. (ok and "it did not load" or tostring(ready))
             log.error("[re8_trainer] " .. last_error)
         end
         swap.bar_done, swap.deadline = true, os.clock() + INDEX_WAIT
@@ -701,44 +710,37 @@ hook("app.GameObjectManager", "findObjects", function(args)
 end, function(ret) return ret end)
 
 -- The story injures Ethan's hands and leg by switching to other parts of his model. Other
--- characters do not have those parts, so theirs disappear. Draw them uninjured, and keep the
--- real values for the story.
-for _, name in ipairs({ "PlayerMeshController", "PlayerMeshControllerTPS" }) do
-    hook("app." .. name, "updateParts", function(args)
-        local storage = thread.get_hook_storage()
-        storage.mesh = nil
-        if not player or not player.stand_in then return end
-        guarded("play as, body parts", function()
-            local mesh, saved = sdk.to_managed_object(args[2]), {}
-            for field, state in pairs({ ["<LHandState>k__BackingField"] = "LHandPartsState", LegState = "LegPartsState" }) do
-                saved[field] = mesh:get_field(field)
-                mesh:set_field(field, sdk.find_type_definition("app.PlayerMeshController." .. state)
-                    :get_field("Normal"):get_data(nil))
-            end
-            for _, field in ipairs({ "<IsRArmCut>k__BackingField", "<IsRArmRecovery>k__BackingField" }) do
-                saved[field] = mesh:get_field(field)
-                mesh:set_field(field, false)
-            end
-            storage.mesh, storage.saved = mesh, saved
-        end)
-    end, function(ret)
-        local storage = thread.get_hook_storage()
-        if storage.mesh then
-            for field, value in pairs(storage.saved) do storage.mesh:set_field(field, value) end
-        end
-        return ret
-    end)
-end
+-- characters do not have those parts, so theirs disappear. After every update, switch the
+-- uninjured parts back on, whatever changed them. { mesh, { part = shown } }, as the game
+-- sets them for someone without injuries.
+files.body = {
+    { "LArmMesh", { [0] = true, [2] = true, [3] = false, [4] = false } },
+    { "UpperBodyMesh", { [4] = false, [5] = true, [6] = false } },
+    { "LowerBodyMesh", { [3] = true, [4] = false, [5] = false, [6] = false } },
+}
 
-local function update_swap()
-    local stand_in = player and player.stand_in
-    if stand_in and not stand_in.drawn then -- a save can start with an injury
-        local mesh = player.container:call("get_playerMeshController")
-        if mesh then
-            stand_in.drawn = true
-            if mesh:get_type_definition():get_method("updateParts") then mesh:call("updateParts") end
+function files.restore()
+    if not player or not player.swapped or player.no_parts then return end
+    local controller = player.container:call("get_playerMeshController")
+    if not controller then return end
+    if not controller:get_type_definition():get_field("LArmMesh") then player.no_parts = true return end
+    if controller:get_field("IsAimSniperRifle") then return end -- the scope hides the whole body
+    for _, entry in ipairs(files.body) do
+        for _, name in ipairs({ entry[1], (entry[1]:gsub("Mesh$", "ShadowMesh")) }) do
+            local mesh = controller:get_field(name)
+            for part, shown in pairs(mesh and entry[2] or {}) do
+                if mesh:call("getPartsEnable", part) ~= shown then
+                    mesh:call("setPartsEnable", part, shown)
+                    log.info(string.format("[re8_trainer] %s part %d %s", name, part, shown and "shown" or "hidden"))
+                end
+            end
         end
     end
+end
+
+re.on_application_entry("LateUpdateBehavior", function() guarded("play as, body parts", files.restore) end)
+
+local function update_swap()
     if check_until then
         local folder, wait = character_folder("trainer_chris_c02")
         if not wait or os.clock() > check_until then swap_files, check_until = folder ~= nil, nil end
@@ -2055,6 +2057,110 @@ local function update_buttons()
         and player.inventory ~= nil and player.inventory:call("hasItem", 1429493426, true, false) -- first aid med
 end
 
+-- The Mercenaries characters attack with items from the inventory, which that mode registers and
+-- hands out: { item, name, count, used up, ammo loaded, how much }. From *_InitialItems.user. They only look for items
+-- that are not hidden, so create_item is no use here.
+files.kits = {
+    mercchris = {
+        { 2259141504, "fists", 1 }, -- ri3134: hit areas and damage of his punches
+        { 3483230143, "handgun", 1, false, 3047784958, 17 }, -- ri3130
+        { 612651109, "rifle", 1, false, 1667590199, 100 }, -- ri3129
+        { 3043969894, "knife", 1 }, -- ri3128
+        { 3047784958, "handgun ammo", 100, true },
+        { 1667590199, "rifle ammo", 100 }, -- the story has none, so it is refilled
+        { 1839283402, "ri3132", 2, true },
+    },
+    heisenberg = {
+        { 118356972, "hammer", 1 }, -- ri3133, equipped by itself when his hands are empty
+        { 4086444265, "scrap launcher", 1 }, { 60032368, "sawblades", 1 }, { 1173413721, "Soldat Jet", 1 },
+        { 3713666955, "Magnetic Field", 1 }, { 1839283402, "ri3132", 2, true },
+    },
+    dimitrescu = {
+        { 2585510061, "claws", 1 }, { 113467120, "vanity", 1 }, { 1315928764, "insects", 1 },
+        { 1891481253, "wine", 2, true },
+    },
+}
+
+-- The files with those items' data. A save with such an item needs them before it is loaded.
+function files.register_items()
+    if files.items_ready or not files.kits[(CHARACTERS[cfg.character] or {})[2]] then return end
+    local specs = sdk.get_managed_singleton("app.ItemSpecification")
+    if not specs then return end
+    local folder = "_GE/GameFlow/Mercenaries/System/UserData/MercenariesGE_"
+    local items = files.get("app.ItemSpecificationData", folder .. "ItemSpectification.user", "SpecUnits") -- sic
+    local custom = files.get("app.CustomizeItemSpecificationData", folder .. "CustomizeItemSpecification.user",
+        "CustomizeItemPerformance")
+    local prefabs = files.get("app.InventoryItemPrefabHolder", folder .. "ItemPrefabHolder.user", "Units")
+    if not items or not custom or not prefabs then return end
+    files.items_ready = true
+    -- They stay registered when the scripts are reset.
+    local known = specs:call("findItemSpec", 118356972)
+    if known and known:call("get_itemID") == 118356972 then return end
+    items:call("optimize")
+    custom:call("optimize")
+    specs:call("register(app.ItemSpecificationData)", items)
+    specs:call("register(app.CustomizeItemSpecificationData)", custom)
+    specs:call("register(app.InventoryItemPrefabHolder)", prefabs)
+    specs:call("registerTPS", prefabs)
+    log.info("[re8_trainer] Mercenaries items registered")
+end
+
+-- Icons and names of those items. Without them they are white squares called ri3134 and so on.
+function files.register_icons()
+    if files.icons_done or not files.items_ready then return end
+    local manager = sdk.get_managed_singleton("app.GUIManager")
+    local go = manager and manager:call("get_GameObject")
+    local icons = go and files.get("app.ItemIconData",
+        "_GE/GameFlow/Mercenaries/System/UserData/MercenariesGEItemIconData.user", "Units")
+    if not icons then return end
+    files.icons_done = true
+    -- Both stay when the scripts are reset; this component is only ever added here.
+    local message_type = sdk.typeof("via.gui.AdditionalMessage")
+    if go:call("getComponent(System.Type)", message_type) then return end
+    local resource = sdk.create_resource("via.gui.MessageResource", "Message/GUI/ui_MercenariesPlus.msg")
+    if not resource then error("the item names did not load") end
+    local holder = resource:add_ref():create_holder("via.gui.MessageResourceHolder"):add_ref()
+    manager:call("register(app.ItemIconData)", icons)
+    local messages = go:call("createComponent(System.Type)", message_type)
+    messages:call("addMessage", holder)
+    files.names = { resource, holder }
+    log.info("[re8_trainer] Mercenaries item icons and names registered")
+end
+
+-- Gives the character what is missing, also when the story takes it away.
+function files.update_kit()
+    files.register_items()
+    local kit = player and files.kits[player.swapped]
+    if not kit or not files.items_ready or os.clock() < (player.next_kit or 0) then return end
+    player.next_kit = os.clock() + 1
+    local manager = sdk.get_managed_singleton("app.InventoryManager")
+    local inventory = manager and manager:call("get_activeInventory")
+    if not inventory then return end
+    player.given = player.given or {}
+    for _, item in ipairs(kit) do
+        local id, name = item[1], item[2]
+        if not (item[4] and player.given[id]) and not inventory:call("hasItem", id, false, false) then
+            local prefab = sdk.get_managed_singleton("app.ItemSpecification"):call("findPrefab", id)
+            if not prefab then error("no prefab for " .. name) end
+            if prefab:call("get_Ready") then
+                manager:call("createAndAddItem", id, item[3], item[5] or 0, item[6] or 0)
+                local added = inventory:call("hasItem", id, false, false)
+                if added or not player.kit_failed then
+                    log.info("[re8_trainer] " .. (added and "gave " or "COULD NOT give ") .. name)
+                end
+                if added then
+                    player.given[id] = true
+                else
+                    player.kit_failed = true
+                    last_error = "no room in the inventory for: " .. name
+                end
+            else
+                prefab:call("set_Standby", true)
+            end
+        end
+    end
+end
+
 -- PlayerComponent.isInputAttack and isInputAttackDown check everything that forbids firing
 -- before they ask this, so the game's own rules, fire rate and ammo use still apply.
 hook("app.Input.InputUpdater", "isRequested", function(args)
@@ -2225,6 +2331,8 @@ re.on_pre_application_entry("UpdateBehavior", function()
     targeting("aimbot", update_aimbot)
     targeting("triggerbot", update_triggerbot)
     guarded("buttons", update_buttons)
+    guarded("weapons", files.update_kit)
+    if not files.icons_done then guarded("item icons", files.register_icons) end
     targeting("visibility", update_visibility)
 
     if #jobs > 0 then

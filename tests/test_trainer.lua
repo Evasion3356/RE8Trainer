@@ -1,3 +1,4 @@
+ITEM_FILES={} -- what the Mercenaries item files hold
 -- Mock of the REFramework Lua API and the game objects the trainer touches,
 -- followed by the test cases. Run through run_tests.py, which sets SCRIPT.
 -- Every eq() prints "ok ..." or raises.
@@ -54,7 +55,7 @@ sdk={PreHookResult={SKIP_ORIGINAL="skip"},get_managed_singleton=function(n) retu
 local st; thread={get_hook_storage=function() return st end}
 function fire(m,args,orig) st={}; hooks[m][1](args); local r=hooks[m][2](orig(args)); return r end
 json={load_file=function() return CFG end,dump_file=function(_,c) saved=c end}
-log={error=function(m) ERR=m end}
+log={info=function() end,error=function(m) ERR=m end}
 reframework={get_game_name=function() return "re8" end,is_drawing_ui=function() return DRAW end,is_key_down=function(_,k) return KEYS[k]==true end,
  get_first_key_down=function() for k in pairs(KEYS) do return k end end}
 re=setmetatable({},{__index=function(_,n) return function(a,b) local f,old=b or a,cbs[n] cbs[n]=old and function() old() f() end or f end end})
@@ -430,14 +431,16 @@ cbs.on_script_reset() CFG=saved cbs={} dofile(SCRIPT) tick() started=nil start()
 local m=folder("trainer_mercchris_c02") tps.o.m.get_Next=function() return m.o end m.o.m.get_Next=function() return nil end
 -- His Onslaught bar has to be registered first, and files arrive empty.
 local units,known,loadedbar,reg={},false,false,0 local holder=obj("holder",{},{Units=list(units)}) holder.add_ref=function(x) return x end
-sdk.create_userdata=function(t,f) assert(t=="app.GUIPrefabHolder" and f:find("RogueGE.user",1,true)) return holder end
+sdk.create_userdata=function(t,f) if t~="app.GUIPrefabHolder" then local o o=obj(t,{optimize=function() o.opt=true end},setmetatable({},{__index=function() return list(ITEM_FILES) end})) o.add_ref=function(x) return x end return o end assert(f:find("RogueGE.user",1,true)) return holder end
 local gm=S["app.GUIManager"] local bar=obj("bar",{get_prefab=obj("pf",{get_Ready=function() return loadedbar end,set_Standby=function() end})})
-gm.m.findGUIData=function(id) assert(id==0xE2E93FE2) return known and bar or nil end gm.m["register(app.GUIPrefabHolder)"]=function(x) assert(x==holder) reg=reg+1 known=true end
+local asked_bar gm.m.findGUIData=function(id) asked_bar=id return known and bar or nil end gm.m["register(app.GUIPrefabHolder)"]=function(x) assert(x==holder) reg=reg+1 known=true end
 pick(3) a.active=false chapter() started=nil start() eq(started,nil,"he waits for the bar's file") eq(reg,0,"an empty file is not registered")
-units[1]=1 tick() eq(reg,1,"registered once it has loaded") eq(started,nil,"and waits for the bar itself") loadedbar=true tick() eq(started,m.o,"Mercenaries Chris loads") eq(reg,1,"registered once") eq(placed(info(E,"e","c")),"esavePosition","where Ethan saved") m.active=true tick() m.active=false
-known=false gm.m.findGUIData=function() error("boom") end chapter() started=nil start() eq(started,m.o,"he still loads without a bar") eq(ERR~=nil and ERR:find("no Onslaught bar",1,true)~=nil,true,"and it is reported") ERR=nil m.active=true tick() m.active=false
+units[1]=1 tick() eq(reg,1,"registered once it has loaded") eq(started,nil,"and waits for the bar itself") loadedbar=true tick() eq(started,m.o,"Mercenaries Chris loads") eq(asked_bar,0xE2E93FE2,"with his own gauge") eq(reg,1,"registered once") eq(placed(info(E,"e","c")),"esavePosition","where Ethan saved") m.active=true tick() m.active=false
+known=false gm.m.findGUIData=function() error("boom") end chapter() started=nil start() eq(started,m.o,"he still loads without a bar") eq(ERR~=nil and ERR:find("no gauge on the HUD",1,true)~=nil,true,"and it is reported") ERR=nil m.active=true tick() m.active=false
+known=true gm.m.findGUIData=function(id) asked_bar=id return bar end
+pick(5) chapter() b.o.m.get_Name="trainer_dimitrescu_c02" loadedbar=false started=nil start() eq(started,nil,"Dimitrescu waits for her gauge") loadedbar=true tick() eq(started,b.o,"then loads") eq(asked_bar,2170532026,"the Thrill gauge") b.active=true tick() b.active=false
+pick(4) chapter() b.o.m.get_Name="trainer_heisenberg_c02" start() eq(started,b.o,"Heisenberg loads") d=info(E,"e","c") eq(has(d,"e","c") and d.savePlayerID==E,true,"with Ethan's values") eq(asked_bar,3654631011,"and his crosshair") b.active=true tick() b.active=false
 gm.m.findGUIData=nil gm.m["register(app.GUIPrefabHolder)"]=nil sdk.create_userdata=nil
-pick(4) chapter() b.o.m.get_Name="trainer_heisenberg_c02" start() eq(started,b.o,"Heisenberg loads") d=info(E,"e","c") eq(has(d,"e","c") and d.savePlayerID==E,true,"with Ethan's values") b.active=true tick() b.active=false
 pick(1) a.active=false
 home.o.m.get_Name="c03_2_Player" chapter() start() eq(has(info(C,"e","c"),"e","c"),true,"the ending keeps the game's own rules") eq(ERR,nil,"no errors with saved data")
 sdk.find_type_definition=fd os.clock=real end
@@ -455,16 +458,42 @@ there[E]=1 eq(look(E),E,"the real Ethan comes first") there[E]=nil eq(look(E),C,
 load("Blank/trainer_heisenberg_c03_1/x",H) eq(look(C),H,"in Chris's section he is replaced") eq(look(E),E,"Ethan is not") load("Blank/trainer_heisenberg_c02_tps/x",H) eq(look(E),H,"third person")
 asks=0 load("Level/c03_1_Player/x",C) eq(look(E),E,"the usual character changes nothing") eq(asks,0,"not even a second search")
 load("Blank/trainer_chris_c02/x",C) gom.m.findObjects=function() error("boom") end eq(look(E),E,"left alone after an error") gom.m.findObjects=function() return obj("l",{get_Count=0}) end eq(look(E),C,"and tried again")
--- injuries are not drawn, and stay as they were for the story
-local parts=0 local wrap=sdk.find_type_definition sdk.find_type_definition=function(t) local k=t:match("PlayerMeshController%.(%a+)$") if k then return {get_field=function(_,n) return {get_data=function() return k..n end} end} end return wrap(t) end
-local LH,CUT,REC="<LHandState>k__BackingField","<IsRArmCut>k__BackingField","<IsRArmRecovery>k__BackingField" local f={[LH]="Bandage",LegState="LegCut",[CUT]=true,[REC]=true}
-local mesh=obj("mesh",{},f) local seen local function draw() st={} hooks.updateParts[1]{0,mesh.addr} seen={f[LH],f.LegState,f[CUT],f[REC]} parts=parts+1 eq(hooks.updateParts[2](7),7,"returns") end
-mesh.m.updateParts=draw mesh.get_type_definition=function() return {get_method=function() return true end} end cont.m.get_playerMeshController=mesh
-load("Blank/trainer_mercchris_c02/x",C) tick() eq(parts,1,"redrawn once after loading")
-eq(seen[1],"LHandPartsStateNormal","hand looks normal") eq(seen[2],"LegPartsStateNormal","leg too") eq(seen[3] or seen[4],false,"and the arm")
-eq(f[LH].." "..f.LegState.." "..tostring(f[CUT]).." "..tostring(f[REC]),"Bandage LegCut true true","the story keeps its values")
-load("Level/c02_Player/x",E) eq(parts,1,"Ethan is not redrawn") draw() eq(seen[1],"Bandage","and looks injured")
-cont.m.get_playerMeshController=nil sdk.find_type_definition=wrap
+-- The Mercenaries characters need that mode's items to attack
+do local clock,cu=os.clock,sdk.create_userdata local filled=ITEM_FILES local at=clock() os.clock=function() return at end local function step(s) at=at+(s or 2) tick() end
+local loaded={} local regs,bag,ready,full,made={},{},false,false,{} local FISTS,HAMMER,CLAWS,WINE=2259141504,118356972,2585510061,1891481253
+sdk.create_userdata=function(t) local o o=obj(t,{optimize=function() o.opt=true end},setmetatable({},{__index=function() return list(filled) end})) o.add_ref=function(x) return x end return o end
+local oldspecs,oldim=S["app.ItemSpecification"],S["app.InventoryManager"]
+local specs={findItemSpec=function() return regs.n and obj("spec",{get_itemID=HAMMER}) or obj("blank",{get_itemID=0}) end,findPrefab=function(id) return obj("pf",{get_Ready=function() return ready end,set_Standby=function() end}) end}
+for _,n in ipairs{"register(app.ItemSpecificationData)","register(app.CustomizeItemSpecificationData)","register(app.InventoryItemPrefabHolder)","registerTPS"} do specs[n]=function(o) assert(o) if n:find("Specification") then assert(o.opt,"optimize first") end regs[#regs+1]=n regs.n=true end end
+S["app.ItemSpecification"]=obj("specs",specs)
+local bagobj=obj("bag",{hasItem=function(id,hidden) assert(hidden==false,"they do not see hidden items") return bag[id]~=nil end})
+S["app.InventoryManager"]=obj("im",{get_activeInventory=bagobj,createAndAddItem=function(id,n,ammo,much) loaded[id]=ammo.." "..much made[#made+1]=id if not full then bag[id]=n end end})
+local function char(n) saved.character=n end
+local gm=S["app.GUIManager"] local comp,icons,names=nil,0,0 sdk.create_resource=function(t,f) assert(t=="via.gui.MessageResource" and f=="Message/GUI/ui_MercenariesPlus.msg") local r r={add_ref=function() return r end,create_holder=function(_,h) assert(h=="via.gui.MessageResourceHolder") local o o={add_ref=function() return o end} return o end} return r end
+gm.m["register(app.ItemIconData)"]=function(d) assert(d) icons=icons+1 end
+gm.m.get_GameObject=obj("guigo",{["getComponent(System.Type)"]=function() return comp end,["createComponent(System.Type)"]=function(t) assert(t=="via.gui.AdditionalMessage") comp=obj("messages",{addMessage=function(h) assert(h) names=names+1 end}) return comp end})
+char(1) load("Level/c02_Player/x",E) step() eq(#regs,0,"nothing for Ethan") eq(#made,0,"no items either")
+char(3) step() eq(#regs,0,"empty files are not registered") filled[1]=1 step() eq(#regs,4,"registered before he loads") ERR=nil eq(#made,0,"nothing given to Ethan") step() eq(#regs,4,"once") eq(icons,1,"icons registered once") eq(names,1,"names too")
+load("Blank/trainer_mercchris_c02/x",C) step() eq(#made,0,"waits for the prefab") ready=true step() eq(bag[FISTS],1,"Chris gets his fists") eq(#made,7,"and his guns, knife and ammo") eq(loaded[612651109],"1667590199 100","the rifle is loaded") step() eq(#made,7,"once") bag[3047784958]=nil bag[1667590199]=nil step() eq(bag[3047784958],nil,"used up handgun ammo is not replaced") eq(bag[1667590199],100,"rifle ammo is, the story has none")
+bag={} step() eq(bag[FISTS],1,"back again after the story takes it")
+bag={} made={} load("Blank/trainer_heisenberg_c02_tps/x",H) step() eq(bag[HAMMER],1,"Heisenberg's hammer") eq(#made,6,"all his items")
+bag={} made={} load("Blank/trainer_dimitrescu_c02/x",H) step() eq(bag[CLAWS],1,"Dimitrescu's claws") eq(bag[WINE],2,"and wine") eq(#made,4,"all her items") bag[WINE]=nil step() eq(bag[WINE],nil,"used up wine is not replaced")
+eq(ERR,nil,"no errors with items") full=true bag={} made={} load("Blank/trainer_mercchris_c02/x",C) step() step() eq(#made>=2,true,"keeps trying when the inventory is full") full=false step() eq(bag[FISTS],1,"until there is room")
+char(1) S["app.ItemSpecification"],S["app.InventoryManager"]=oldspecs,oldim gm.m["register(app.ItemIconData)"]=nil gm.m.get_GameObject=nil sdk.create_resource=nil sdk.create_userdata=cu os.clock=clock load("Level/c02_Player/x",E) end
+-- the uninjured parts come back whatever hides them
+local function body(off) local m m={off=off,o=obj("mesh",{getPartsEnable=function(i) return not m.off[i] end,setPartsEnable=function(i,v) m.off[i]=not v or nil m.sets=(m.sets or 0)+1 end})} return m end
+local function hidden(m) local t={} for i=0,7 do if m.off[i] then t[#t+1]=i end end return table.concat(t," ") end
+local arm,shadow,upper,lower=body{[0]=true,[2]=true,[3]=true},body{[0]=true,[2]=true,[3]=true},body{[3]=true,[5]=true},body{[3]=true}
+local f={LArmMesh=arm.o,LArmShadowMesh=shadow.o,UpperBodyMesh=upper.o,LowerBodyMesh=lower.o,IsAimSniperRifle=false}
+local mesh=obj("mesh controller",{},f) local known=true mesh.get_type_definition=function() return {get_field=function(_,n) return known and f[n] end} end cont.m.get_playerMeshController=mesh
+load("Blank/trainer_mercchris_c02/x",C) cbs.on_application_entry()
+eq(hidden(arm),"3 4","left hand is back") eq(hidden(shadow),"3 4","and its shadow") eq(hidden(upper),"3 4 6","right arm, and his jacket is left alone") eq(hidden(lower),"4 5 6","legs")
+local sets=arm.sets cbs.on_application_entry() eq(arm.sets,sets,"nothing to do the next time")
+arm.off={[0]=true} cbs.on_application_entry() eq(hidden(arm),"3 4","back again after something else hides it")
+f.IsAimSniperRifle=true arm.off={[0]=true} cbs.on_application_entry() eq(hidden(arm),"0","the scope hides the arm") f.IsAimSniperRifle=false
+load("Level/c02_Player/x",E) cbs.on_application_entry() eq(hidden(arm),"0","Ethan keeps his injuries")
+known=false load("Blank/trainer_dimitrescu_c02/x",H) cbs.on_application_entry() eq(hidden(arm),"0","a character without these meshes is left alone")
+cont.m.get_playerMeshController=nil
 eq(ERR,nil,"no errors with names") go.m.get_Components=comps go.m.get_Folder=nil sdk.to_ptr=toptr PL=false tick() PL=true tick() end
 -- Mercenaries Chris cannot use a healing item or zoom. He gets Ethan's commands for it.
 do local toptr,where,fd,cu=sdk.to_ptr,nil,sdk.find_type_definition,sdk.create_userdata sdk.to_ptr=function(v) return v end
@@ -498,7 +527,7 @@ local GOT local MADE={[3966818920]=function() return {element("knife","app.Damag
  [2355803760]=function() return {element("gourmet","app.OnDeadAbilityElement",{startAbilityOnEnemyDead=function(r) assert(r==RECORD) log_[#log_+1]="kill" end})} end,
  [1660066251]=function() return {element("adrenaline","app.OnDamageAbilityElement",{startAbilityOnEnemyDamage=function(r) assert(r==RECORD) log_[#log_+1]="hurt" end})} end,
  [166129363]=function() return {element("punch","app.ImmediatelyAbilityElement",{})} end}
-local content={} local file=obj("abilities",{},{abilityDatas=list(content)}) file.add_ref=function(x) return x end sdk.create_userdata=function(t,f) assert(t=="app.AbilityParamUserData" and f:find("GEAbilityParamUserData.user",1,true)) return file end
+local content={} local file=obj("abilities",{},{abilityDatas=list(content)}) file.add_ref=function(x) return x end sdk.create_userdata=function(t,f) if t:find("Item") then local o=obj(t,{optimize=function() end},setmetatable({},{__index=function() return list(ITEM_FILES) end})) o.add_ref=function(x) return x end return o end assert(t=="app.AbilityParamUserData" and f:find("GEAbilityParamUserData.user",1,true)) return file end
 sdk.create_instance=function(t,plain) assert(plain==true,"no constructor") local o
  if t=="app.MercenariesAbilityParamContainer" then o=obj("container",{findAbilityData=function(h) return MADE[h] and h or nil end},{Data=false}) elseif t=="app.GEAbilityBuilder" then o=obj("builder",{createElementList=function(h,c) assert(c:get_field("Data")==file) return list(MADE[h]()) end}) else error(t) end
  o.add_ref=function(x) return x end return o end

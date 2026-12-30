@@ -42,6 +42,8 @@ Default hotkeys, on the numpad: **1** god mode, **2** no reload, **3** unlimited
 
 It covers the village up to Heisenberg. "Whole story" adds the prologue, Chris's section and the ending. Cutscenes still show Ethan, and scripted moments made for him may get stuck. The Mercenaries characters are always in first person. If a character does not load, the usual one does.
 
+The Mercenaries characters get their own weapons from that mode. So far only Mercenaries Chris has been tested with them. **They are stored in your saves**, so use a separate save: loading it without the trainer, or as someone else, may not work.
+
 Mercenaries Chris punches instead of blocking, as in his own mode: **Space** is the left hook, **middle mouse** the straight punch, and **left Alt** starts Onslaught when its gauge is full. These are the default keys. On a controller the hook and healing share a button: he heals when hurt and carrying a First Aid Med, and punches otherwise.
 
 ## Abilities

@@ -19,6 +19,9 @@ Story Chris only knows his own weapons, so he gets two more things:
 Mercenaries Chris has a mistake in the game's own file: inserting a bullet into a revolver
 plays an animation that does not exist, and he waits forever for it to end. This replaces
 that file with the right number in it.
+
+The flash of a flashbang crashed the game for these characters. An exact copy under another
+name, which the trainer loads beforehand, does not.
 """
 import os
 import re
@@ -37,6 +40,8 @@ MARKER = "InitPositionMarker"
 CHRIS_GRIPS = "natives/stm/character/ch/prefab/pl/pl2000/userdata/const/pl2000constuserdata.user.2"
 ALL_GRIPS = "natives/stm/_ge/character/ch/prefab/pl/pl2001/userdata/const/pl2001playerconstuserdata.user.2"
 MERC_STATES = "natives/stm/_ge/character/ch/animation/ch01_2001/fsm/ch01_2001weapon.motfsm2.42"
+FLASH = "natives/stm/vfx/editor/efd_resouceitem/efd_ri_common/efd_explosion/efd_0005_explosion_flash_00.efx.2621998"
+FLASH_COPY = "natives/stm/vfx/editor/trainer/trainer_flash.efx.2621998"
 # The animation of the state GunReloadRevolverLoop: action ID, two zeros, animation, speed.
 # Ethan's file has the same action with the second number.
 BULLET_ACTION = struct.Struct("<4If")
@@ -327,7 +332,8 @@ def with_bullet_animation(states):
 def make(scenes):
     """scenes: path -> bytes. -> {path: bytes} of the files to ship."""
     output = {CHRIS_GRIPS: merge_grips(scenes[CHRIS_GRIPS], scenes[ALL_GRIPS]),
-              MERC_STATES: with_bullet_animation(scenes[MERC_STATES])}
+              MERC_STATES: with_bullet_animation(scenes[MERC_STATES]),
+              FLASH_COPY: scenes[FLASH]}
     folders = []
     for source, target, files in zip(CHRIS, CHARACTERS["chris"], ETHANS_MOVES):
         output[file_path(target)] = with_ethans_moves(scenes[file_path(source)], files)
@@ -348,7 +354,7 @@ def main():
     game = Path(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("RE8_DIR", DEFAULT))
     names = {n for pair in CHAPTERS.values() for n in pair}
     files = make(read_paks(game, [scene_path(n, tp) for n in names for tp in (False, True)]
-                           + [CHRIS_GRIPS, ALL_GRIPS, MERC_STATES, *map(file_path, CHRIS)]))
+                           + [CHRIS_GRIPS, ALL_GRIPS, MERC_STATES, FLASH, *map(file_path, CHRIS)]))
     for path, data in files.items():
         (ROOT / path).parent.mkdir(parents=True, exist_ok=True)
         (ROOT / path).write_bytes(data)

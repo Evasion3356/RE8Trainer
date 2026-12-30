@@ -233,7 +233,8 @@ local function resolve_player()
     player = nil
 
     local components = go:call("get_Components")
-    if not components then return end
+    -- While loading, this can be something that is not a list yet.
+    if not components or not components.get_elements then return end
     for _, c in ipairs(components:get_elements()) do
         if c:get_type_definition():is_a("app.PlayerUpdaterBase") then
             local container = c:call("get_playerContainer")
@@ -602,6 +603,24 @@ function files.gauge_bar_ready(id)
     return false
 end
 
+-- -> the name of one of his items whose files have not arrived, or nil. Until all have, his body never
+-- loads, the game waits for it forever, and there is nobody to play.
+function files.missing_weapon(kit)
+    files.register_items(true)
+    if not files.items_ready then return "the list of weapons" end
+    local specs = sdk.get_managed_singleton("app.ItemSpecification")
+    local missing = nil
+    for _, item in ipairs(kit) do
+        local prefab = specs:call("findPrefab", item[1])
+        if not prefab then return item[2] end
+        if not prefab:call("get_Ready") then
+            prefab:call("set_Standby", true)
+            missing = missing or item[2]
+        end
+    end
+    return missing
+end
+
 local function prepare_swap(sac)
     local addr = sac:get_address()
     if not swap or swap.addr ~= addr then
@@ -613,7 +632,8 @@ local function prepare_swap(sac)
         if original ~= current then scenes:call("set_Item", "Player", original) end
         local name = swap_name(original)
         -- Both versions of Chris have the same player ID, so both read his saved data.
-        loading = { chapter = chapter_of(original), chris = name ~= nil and name:find("^trainer_%a*chris_") ~= nil }
+        loading = { chapter = chapter_of(original), chris = name ~= nil and name:find("^trainer_%a*chris_") ~= nil,
+            unarmed = name ~= nil and (name:find("heisenberg", 1, true) or name:find("dimitrescu", 1, true)) ~= nil }
         swap = { sac = sac, addr = addr, original = original, name = name, deadline = os.clock() + INDEX_WAIT }
         -- After unloading, even the same character has to be gone before it loads again.
         swap.keep = not unloading and name or nil
@@ -634,6 +654,17 @@ local function prepare_swap(sac)
             log.error("[re8_trainer] " .. last_error)
         end
         swap.bar_done, swap.deadline = true, os.clock() + INDEX_WAIT
+    end
+    local kit = files.kits[swap.name:match("^trainer_(%a+)_")]
+    if kit and not swap.kit_done then
+        local ok, missing = pcall(files.missing_weapon, kit)
+        if ok and missing and os.clock() < swap.deadline + 10 then return true end
+        if not ok or missing then
+            swap_failed(string.format("weapon files did not load (%s), so you get the usual character. "
+                .. "Restart the game to fix it", tostring(missing)))
+            return false
+        end
+        swap.kit_done, swap.deadline = true, os.clock() + INDEX_WAIT
     end
     local folder, wait = character_folder(swap.name)
     if wait and os.clock() < swap.deadline then return true end
@@ -689,6 +720,8 @@ local function share_saved_player(info)
         info:call("set_saveHealth", info:call("get_saveHealthPl2000"))
         info:call("set_savePlayerID", PL1000)
     end
+    -- They cannot use Ethan's guns, and the hammer only appears in empty hands.
+    if loading.unarmed then info:call("set_saveEquipWpRightID", 0) end
 end
 
 hook("app.PlayerInfoProxy", "ProxyToProxy", function(args)
@@ -2068,12 +2101,12 @@ files.kits = {
         { 3043969894, "knife", 1 }, -- ri3128
         { 3047784958, "handgun ammo", 100, true },
         { 1667590199, "rifle ammo", 100 }, -- the story has none, so it is refilled
-        { 1839283402, "ri3132", 2, true },
+        { 1839283402, "flashbangs", 2, true },
     },
-    heisenberg = {
+    heisenberg = { -- the same as in his own mode (Geek_InitialItems.user)
         { 118356972, "hammer", 1 }, -- ri3133, equipped by itself when his hands are empty
-        { 4086444265, "scrap launcher", 1 }, { 60032368, "sawblades", 1 }, { 1173413721, "Soldat Jet", 1 },
-        { 3713666955, "Magnetic Field", 1 }, { 1839283402, "ri3132", 2, true },
+        { 4086444265, "scrap launcher", 1 }, { 60032368, "sawblades", 1 }, { 1173413721, "flashbang launcher", 1 },
+        { 3713666955, "Magnetic Field", 1 }, { 1839283402, "flashbangs", 2, true },
     },
     dimitrescu = {
         { 2585510061, "claws", 1 }, { 113467120, "vanity", 1 }, { 1315928764, "insects", 1 },
@@ -2082,8 +2115,25 @@ files.kits = {
 }
 
 -- The files with those items' data. A save with such an item needs them before it is loaded.
-function files.register_items()
+-- Asked for while the game was still starting, some of the files these lists need never arrived (seen
+-- once, 14 files). So wait until the start is over, except when a character is loading already.
+function files.game_started()
+    if files.started then return true end
+    local manager = sdk.get_managed_singleton("app.SceneTransitionManager")
+    local view = manager and manager:call("get_CurrentView")
+    local now = os.clock()
+    if not view or view == "" or view == "BootFlow" or manager:call("get_isRunningTransition") then
+        files.calm_since = nil
+        return false
+    end
+    files.calm_since = files.calm_since or now
+    files.started = now >= files.calm_since + 3
+    return files.started
+end
+
+function files.register_items(now)
     if files.items_ready or not files.kits[(CHARACTERS[cfg.character] or {})[2]] then return end
+    if not now and not files.game_started() then return end
     local specs = sdk.get_managed_singleton("app.ItemSpecification")
     if not specs then return end
     local folder = "_GE/GameFlow/Mercenaries/System/UserData/MercenariesGE_"
@@ -2104,6 +2154,213 @@ function files.register_items()
     specs:call("registerTPS", prefabs)
     log.info("[re8_trainer] Mercenaries items registered")
 end
+
+-- The game loads the rooms around the player only if it finds the player at one moment while
+-- loading. A character that loads slower is missed, and stands in a void. This is the game's own
+-- request; it does nothing without a player.
+function files.update_rooms()
+    if not player or not player.swapped or player.rooms_done then return end
+    local now = os.clock()
+    player.next_rooms = player.next_rooms or now + 1
+    if now < player.next_rooms then return end
+    local rooms = sdk.get_managed_singleton("app.EnvSceneManager")
+    if not rooms or rooms:call("get_CannotUpdate") then return end -- the game has not asked yet
+    if rooms:get_field("PlMoveController") then player.rooms_done = true return end
+    player.next_rooms, player.room_tries = now + 1, (player.room_tries or 0) + 1
+    if player.room_tries > 10 then
+        player.rooms_done = true
+        error("the game did not find the character, the world stays empty")
+    end
+    rooms:call("requestEnableUpdate")
+    log.info("[re8_trainer] world not loading, asked again: "
+        .. (rooms:get_field("PlMoveController") and "found the character" or "still not found"))
+end
+
+-- Heisenberg fires a blade only while his status says he is loading it. Changing weapon meanwhile
+-- clears that status, and the blade then hangs in front of him for good. This is the game's own cancel.
+function files.free_projectile()
+    if not player or player.swapped ~= "heisenberg" then return end
+    local shells = player.container:call("get_scrapBulletController")
+    if not shells or shells:get_field("CurrentState") ~= 1 or player.status:call("get_isLoadingScrap") then
+        player.stuck_since = nil
+        return
+    end
+    local now = os.clock()
+    player.stuck_since = player.stuck_since or now
+    if now < player.stuck_since + 0.5 then return end
+    player.stuck_since = nil
+    shells:call("requestInterruptLoading")
+    log.info("[re8_trainer] projectile was stuck, cancelled it")
+end
+
+-- The healing animation runs on two layers of the body, and both clean up when it ends. The first
+-- forgets the item, the second then asks the forgotten item for its weapon. That failed every frame,
+-- no action could begin any more, and the character froze as soon as he stopped walking.
+for type_name, method_name in pairs({
+    ["app.PlayerItemUsePl2001.<>c__DisplayClass19_0"] = "<processUseItem>b__3",
+    ["app.PlayerItemUsePl4000.<>c__DisplayClass19_0"] = "<processUseItem>b__3",
+    ["app.PlayerItemUsePl6000.<>c__DisplayClass15_0"] = "<processUseItem>b__3",
+}) do
+    hook(type_name, method_name, function(args)
+        guarded("healing", function()
+            local use = sdk.to_managed_object(args[2])
+            if not player or not use:get_field("isUseItemCompleted")
+                or player.container:call("get_equipController"):call("get_usingItem") then return end
+            use:set_field("isUseItemCompleted", false)
+            log.info("[re8_trainer] healing had already been cleaned up")
+        end)
+    end, function(ret) return ret end)
+end
+
+-- Switching his Magnetic Field needs the ability manager of The Mercenaries, only to change his
+-- speed. The story has none, so the switch failed every frame and he stayed in the wind-up for good.
+-- This is the same switch without the manager.
+files.field = { timer = 0x9C454084, speed = 5 } -- time spent with the field on; level of normal speed
+function files.field.missing()
+    return player ~= nil and player.swapped == "heisenberg" and merc_manager("get_CacheAbilityManager") == nil
+end
+
+function files.field.is_on(mode)
+    return mode ~= nil and mode:get_address() == static_value("app.Pl4000.PlayerDefine.Mode", "Magnetized"):get_address()
+end
+
+-- Slower while the field is on. Electro-static Shuffle only counts while it is off.
+function files.field.set_speed(core, on)
+    local config, level = core:call("get_uniqueParameter"):call("get_modeChange"), files.field.speed
+    if on then
+        level = level - (config:call("get_normal"):call("get_moveSpeedLevel")
+            - config:call("get_magnetaized"):call("get_moveSpeedLevel"))
+    else
+        level = level + player.status:call("get_electroDashLevel")
+    end
+    player.order:call("requestMercenariesAgility", level)
+end
+
+function files.field.switch(core, mode)
+    local on = files.field.is_on(mode)
+    if not on then
+        local scrap = player.container:call("get_floatingScrapController")
+        if scrap then scrap:call("endLifting") end
+    end
+    local field = core:call("get_magnetField")
+    if field then
+        sdk.find_type_definition("GameObjectExtension"):get_method("setActive"):call(nil, field, on, on)
+    end
+    player.status:call("set_pl4000Mode", mode)
+    guarded("magnetic field speed", files.field.set_speed, core, on)
+    log.info("[re8_trainer] magnetic field " .. (on and "on" or "off"))
+end
+
+hook("app.PlayerCorePl4000", "changeMode", function(args)
+    if not files.field.missing() then return end
+    guarded("magnetic field", files.field.switch, sdk.to_managed_object(args[2]), sdk.to_managed_object(args[3]))
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, function(ret) return ret end)
+
+-- Electro-static Shuffle was turned on or off. Needs the same manager.
+hook("app.Pl4000Order", "notifyRefreshElectroDashLevel", function()
+    if not files.field.missing() then return end
+    guarded("magnetic field speed", files.field.set_speed, player.container:call("get_characterCore"),
+        files.field.is_on(player.status:call("get_pl4000Mode")))
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, function(ret) return ret end)
+
+-- Turning the field off asks how long it was on, only for that mode's statistics. The story has no
+-- such timer, and asking for it fails.
+hook("app.ContentTimer", "getTotalMilliseconds", function(args)
+    if sdk.to_int64(args[3]) & 0xFFFFFFFF == files.field.timer and files.field.missing() then
+        return sdk.PreHookResult.SKIP_ORIGINAL
+    end
+end, function(ret) return ret end)
+
+-- The visual effect of a flashbang (ri3132) thrown by one of our characters crashed the game while
+-- it was drawn. An exact copy of it, loaded together with the character, does not. Without the copy
+-- there is no effect. The bomb's effect data is shared with Ethan's, so his is put back for him.
+files.flash = {
+    path = "vfx/editor/trainer/trainer_flash.efx",
+    ids = { [1839283402] = true, [1131327709] = true }, -- ri3132 and the story's ri3058, same bomb
+}
+
+function files.load_flash()
+    local flash = files.flash
+    if not player or not player.swapped or flash.loaded == flash.path or flash.tried == player then return end
+    flash.tried, flash.holder = player, nil
+    local resource = sdk.create_resource("via.effect.EffectResource", flash.path)
+    if not resource then error("the flash effect did not load") end
+    resource = resource:add_ref()
+    flash.resource, flash.holder = resource, resource:create_holder("via.effect.EffectResourceHolder"):add_ref()
+    flash.loaded = flash.path
+    log.info("[re8_trainer] flash effect loaded")
+end
+
+-- -> true when the effect may be played
+function files.set_flash(expert)
+    local flash = files.flash
+    local ours = player ~= nil and player.swapped ~= nil
+    if ours and not flash.holder then return false end
+    local changed = 0
+    each(expert:get_field("DataList"), function(data)
+        each(data:get_field("Elements"), function(element)
+            if element:call("getResourcesCount") ~= 1 then return end
+            if ours then
+                flash.original = flash.original or element:call("getResources", 0):add_ref()
+                element:call("setResources", 0, flash.holder)
+            elseif flash.original then
+                element:call("setResources", 0, flash.original)
+            end
+            changed = changed + 1
+        end)
+    end)
+    return changed > 0 or not ours
+end
+
+hook("app.BombDefault", "callExplodeEff", function(args)
+    files.flash.bomb = nil
+    if not player then return end
+    local bomb = sdk.to_managed_object(args[2])
+    files.flash.bomb = bomb ~= nil and files.flash.ids[bomb:call("get_createOwnerId")]
+end, function(ret)
+    files.flash.bomb = nil
+    return ret
+end)
+
+hook("app.effect.script.EPVExpertExplosionCustom", "playEffect", function(args)
+    if not files.flash.bomb then return end
+    local expert = sdk.to_managed_object(args[2])
+    if not (expert and guarded("flashbang", files.set_flash, expert)) and player.swapped then
+        return sdk.PreHookResult.SKIP_ORIGINAL
+    end
+end, function(ret) return ret end)
+
+-- One flashbang can break many windows at once, and each throws hundreds of pieces of glass. That
+-- filled the memory the game has for drawing such pieces (1 MB a frame), and it crashes when that is
+-- full. So only a few things at a time get their flying pieces, the ones nearby first. All still break.
+files.debris = { since = 0, shown = 0, skipped = 0 }
+function files.allow_debris(expert)
+    local debris, now = files.debris, os.clock()
+    if now - debris.since > 3 then debris.since, debris.shown, debris.skipped = now, 0, 0 end
+    local limit = 3 -- measured: 8 windows took about 800 KB of the 1 MB
+    local go = expert:call("get_GameObject")
+    if go then
+        local place = go:call("get_Transform"):call("get_Position")
+        local own = player.go:call("get_Transform"):call("get_Position")
+        if (place - own):length() > 20 then limit = 1 end
+    end
+    if debris.shown < limit then
+        debris.shown = debris.shown + 1
+        return true
+    end
+    debris.skipped = debris.skipped + 1
+    if debris.skipped == 1 then log.info("[re8_trainer] too much debris at once, leaving some out") end
+    return false
+end
+
+hook("via.effect.script.EPVExpertDestruction", "playElement", function(args)
+    if not player or not player.swapped then return end
+    if not guarded("debris", files.allow_debris, sdk.to_managed_object(args[2])) then
+        return sdk.PreHookResult.SKIP_ORIGINAL
+    end
+end, function(ret) return ret end)
 
 -- Icons and names of those items. Without them they are white squares called ri3134 and so on.
 function files.register_icons()
@@ -2143,16 +2400,19 @@ function files.update_kit()
             local prefab = sdk.get_managed_singleton("app.ItemSpecification"):call("findPrefab", id)
             if not prefab then error("no prefab for " .. name) end
             if prefab:call("get_Ready") then
-                manager:call("createAndAddItem", id, item[3], item[5] or 0, item[6] or 0)
+                -- With all quick slots taken this throws after adding the item, which is all we need.
+                pcall(manager.call, manager, "createAndAddItem", id, item[3], item[5] or 0, item[6] or 0)
                 local added = inventory:call("hasItem", id, false, false)
-                if added or not player.kit_failed then
-                    log.info("[re8_trainer] " .. (added and "gave " or "COULD NOT give ") .. name)
-                end
                 if added then
                     player.given[id] = true
+                    log.info("[re8_trainer] gave " .. name)
                 else
-                    player.kit_failed = true
-                    last_error = "no room in the inventory for: " .. name
+                    -- Sometimes it only shows up a moment later, so one miss means nothing.
+                    player.kit_misses = (player.kit_misses or 0) + 1
+                    if player.kit_misses == 5 then
+                        last_error = "no room in the inventory for: " .. name
+                        log.info("[re8_trainer] COULD NOT give " .. name)
+                    end
                 end
             else
                 prefab:call("set_Standby", true)
@@ -2331,7 +2591,10 @@ re.on_pre_application_entry("UpdateBehavior", function()
     targeting("aimbot", update_aimbot)
     targeting("triggerbot", update_triggerbot)
     guarded("buttons", update_buttons)
+    guarded("rooms", files.update_rooms)
     guarded("weapons", files.update_kit)
+    guarded("projectile", files.free_projectile)
+    guarded("flashbang", files.load_flash)
     if not files.icons_done then guarded("item icons", files.register_icons) end
     targeting("visibility", update_visibility)
 

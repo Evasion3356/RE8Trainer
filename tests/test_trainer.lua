@@ -434,12 +434,20 @@ local units,known,loadedbar,reg={},false,false,0 local holder=obj("holder",{},{U
 sdk.create_userdata=function(t,f) if t~="app.GUIPrefabHolder" then local o o=obj(t,{optimize=function() o.opt=true end},setmetatable({},{__index=function() return list(ITEM_FILES) end})) o.add_ref=function(x) return x end return o end assert(f:find("RogueGE.user",1,true)) return holder end
 local gm=S["app.GUIManager"] local bar=obj("bar",{get_prefab=obj("pf",{get_Ready=function() return loadedbar end,set_Standby=function() end})})
 local asked_bar gm.m.findGUIData=function(id) asked_bar=id return known and bar or nil end gm.m["register(app.GUIPrefabHolder)"]=function(x) assert(x==holder) reg=reg+1 known=true end
+-- His weapons too: without their files his body never loads, and nobody is there to play.
+local realspecs,arrived,standby=S["app.ItemSpecification"],{},{} ITEM_FILES[1]=1
+S["app.ItemSpecification"]=obj("specs",setmetatable({findItemSpec=function() return obj("blank",{get_itemID=0}) end,findPrefab=function(id) return obj("pf",{get_Ready=function() return arrived[id]~=false end,set_Standby=function() standby[id]=true end}) end},{__index=function() return function() end end}))
 pick(3) a.active=false chapter() started=nil start() eq(started,nil,"he waits for the bar's file") eq(reg,0,"an empty file is not registered")
 units[1]=1 tick() eq(reg,1,"registered once it has loaded") eq(started,nil,"and waits for the bar itself") loadedbar=true tick() eq(started,m.o,"Mercenaries Chris loads") eq(asked_bar,0xE2E93FE2,"with his own gauge") eq(reg,1,"registered once") eq(placed(info(E,"e","c")),"esavePosition","where Ethan saved") m.active=true tick() m.active=false
 known=false gm.m.findGUIData=function() error("boom") end chapter() started=nil start() eq(started,m.o,"he still loads without a bar") eq(ERR~=nil and ERR:find("no gauge on the HUD",1,true)~=nil,true,"and it is reported") ERR=nil m.active=true tick() m.active=false
 known=true gm.m.findGUIData=function(id) asked_bar=id return bar end
 pick(5) chapter() b.o.m.get_Name="trainer_dimitrescu_c02" loadedbar=false started=nil start() eq(started,nil,"Dimitrescu waits for her gauge") loadedbar=true tick() eq(started,b.o,"then loads") eq(asked_bar,2170532026,"the Thrill gauge") b.active=true tick() b.active=false
-pick(4) chapter() b.o.m.get_Name="trainer_heisenberg_c02" start() eq(started,b.o,"Heisenberg loads") d=info(E,"e","c") eq(has(d,"e","c") and d.savePlayerID==E,true,"with Ethan's values") eq(asked_bar,3654631011,"and his crosshair") b.active=true tick() b.active=false
+pick(4) chapter() b.o.m.get_Name="trainer_heisenberg_c02" start() do local h=info(E,"e","c") eq(h.saveEquipWpRightID,0,"Heisenberg starts with empty hands") end eq(started,b.o,"Heisenberg loads") d=info(E,"e","c") d.saveEquipWpRightID="esaveEquipWpRightID" eq(has(d,"e","c") and d.savePlayerID==E,true,"with Ethan's values") eq(asked_bar,3654631011,"and his crosshair") b.active=true tick() b.active=false
+arrived[60032368]=false chapter() started=nil start() eq(started,nil,"Heisenberg waits for his sawblades") eq(standby[60032368],true,"which are asked for") now=now+5 tick() eq(started,nil,"still waiting")
+arrived[60032368]=nil tick() eq(started,b.o,"loads once they are there") b.active=true tick() b.active=false eq(ERR,nil,"no error for a slow file")
+arrived[60032368]=false chapter() started=nil b.on=0 start() now=now+25 tick() eq(started,home.o,"files that never arrive: the usual character, not the void") eq(scenes.Player,home.o,"for good") eq(b.on,0,"his folder is never touched")
+eq(ERR~=nil and ERR:find("sawblades",1,true)~=nil and ERR:find("Restart the game",1,true)~=nil,true,"and it says what to do") ERR=nil home.active=true tick() home.active=false arrived={}
+S["app.ItemSpecification"]=realspecs ITEM_FILES[1]=nil
 gm.m.findGUIData=nil gm.m["register(app.GUIPrefabHolder)"]=nil sdk.create_userdata=nil
 pick(1) a.active=false
 home.o.m.get_Name="c03_2_Player" chapter() start() eq(has(info(C,"e","c"),"e","c"),true,"the ending keeps the game's own rules") eq(ERR,nil,"no errors with saved data")
@@ -459,6 +467,8 @@ load("Blank/trainer_heisenberg_c03_1/x",H) eq(look(C),H,"in Chris's section he i
 asks=0 load("Level/c03_1_Player/x",C) eq(look(E),E,"the usual character changes nothing") eq(asks,0,"not even a second search")
 load("Blank/trainer_chris_c02/x",C) gom.m.findObjects=function() error("boom") end eq(look(E),E,"left alone after an error") gom.m.findObjects=function() return obj("l",{get_Count=0}) end eq(look(E),C,"and tried again")
 -- The Mercenaries characters need that mode's items to attack
+cbs.on_script_reset() CFG=saved cbs={} dofile(SCRIPT)
+local VIEW,MOVING="BootFlow",false S["app.SceneTransitionManager"]=obj("stm",{get_CurrentView=function() return VIEW end,get_isRunningTransition=function() return MOVING end})
 do local clock,cu=os.clock,sdk.create_userdata local filled=ITEM_FILES local at=clock() os.clock=function() return at end local function step(s) at=at+(s or 2) tick() end
 local loaded={} local regs,bag,ready,full,made={},{},false,false,{} local FISTS,HAMMER,CLAWS,WINE=2259141504,118356972,2585510061,1891481253
 sdk.create_userdata=function(t) local o o=obj(t,{optimize=function() o.opt=true end},setmetatable({},{__index=function() return list(filled) end})) o.add_ref=function(x) return x end return o end
@@ -469,17 +479,82 @@ S["app.ItemSpecification"]=obj("specs",specs)
 local bagobj=obj("bag",{hasItem=function(id,hidden) assert(hidden==false,"they do not see hidden items") return bag[id]~=nil end})
 S["app.InventoryManager"]=obj("im",{get_activeInventory=bagobj,createAndAddItem=function(id,n,ammo,much) loaded[id]=ammo.." "..much made[#made+1]=id if not full then bag[id]=n end end})
 local function char(n) saved.character=n end
-local gm=S["app.GUIManager"] local comp,icons,names=nil,0,0 sdk.create_resource=function(t,f) assert(t=="via.gui.MessageResource" and f=="Message/GUI/ui_MercenariesPlus.msg") local r r={add_ref=function() return r end,create_holder=function(_,h) assert(h=="via.gui.MessageResourceHolder") local o o={add_ref=function() return o end} return o end} return r end
+local gm=S["app.GUIManager"] local comp,icons,names=nil,0,0 sdk.create_resource=function(t,f) if t=="via.effect.EffectResource" then local r r={add_ref=function() return r end,create_holder=function() return r end} return r end assert(t=="via.gui.MessageResource" and f=="Message/GUI/ui_MercenariesPlus.msg") local r r={add_ref=function() return r end,create_holder=function(_,h) assert(h=="via.gui.MessageResourceHolder") local o o={add_ref=function() return o end} return o end} return r end
 gm.m["register(app.ItemIconData)"]=function(d) assert(d) icons=icons+1 end
 gm.m.get_GameObject=obj("guigo",{["getComponent(System.Type)"]=function() return comp end,["createComponent(System.Type)"]=function(t) assert(t=="via.gui.AdditionalMessage") comp=obj("messages",{addMessage=function(h) assert(h) names=names+1 end}) return comp end})
 char(1) load("Level/c02_Player/x",E) step() eq(#regs,0,"nothing for Ethan") eq(#made,0,"no items either")
-char(3) step() eq(#regs,0,"empty files are not registered") filled[1]=1 step() eq(#regs,4,"registered before he loads") ERR=nil eq(#made,0,"nothing given to Ethan") step() eq(#regs,4,"once") eq(icons,1,"icons registered once") eq(names,1,"names too")
+char(3) step() eq(#regs,0,"nothing while the game starts") filled[1]=1 step(9) step(9) eq(#regs,0,"however long that takes") VIEW="MainMenu" MOVING=true step(9) step(9) eq(#regs,0,"or while it switches") MOVING=false filled[1]=nil step() step() step() eq(#regs,0,"empty files are not registered") filled[1]=1 step() eq(#regs,4,"registered before he loads") ERR=nil eq(#made,0,"nothing given to Ethan") step() eq(#regs,4,"once") eq(icons,1,"icons registered once") eq(names,1,"names too")
 load("Blank/trainer_mercchris_c02/x",C) step() eq(#made,0,"waits for the prefab") ready=true step() eq(bag[FISTS],1,"Chris gets his fists") eq(#made,7,"and his guns, knife and ammo") eq(loaded[612651109],"1667590199 100","the rifle is loaded") step() eq(#made,7,"once") bag[3047784958]=nil bag[1667590199]=nil step() eq(bag[3047784958],nil,"used up handgun ammo is not replaced") eq(bag[1667590199],100,"rifle ammo is, the story has none")
 bag={} step() eq(bag[FISTS],1,"back again after the story takes it")
-bag={} made={} load("Blank/trainer_heisenberg_c02_tps/x",H) step() eq(bag[HAMMER],1,"Heisenberg's hammer") eq(#made,6,"all his items")
+bag={} made={} load("Blank/trainer_heisenberg_c02_tps/x",H) step() eq(bag[HAMMER],1,"Heisenberg's hammer") eq(#made,6,"all his items") eq(bag[1173413721],1,"with the flashbang launcher") eq(bag[1839283402],2,"and two flashbangs")
 bag={} made={} load("Blank/trainer_dimitrescu_c02/x",H) step() eq(bag[CLAWS],1,"Dimitrescu's claws") eq(bag[WINE],2,"and wine") eq(#made,4,"all her items") bag[WINE]=nil step() eq(bag[WINE],nil,"used up wine is not replaced")
-eq(ERR,nil,"no errors with items") full=true bag={} made={} load("Blank/trainer_mercchris_c02/x",C) step() step() eq(#made>=2,true,"keeps trying when the inventory is full") full=false step() eq(bag[FISTS],1,"until there is room")
-char(1) S["app.ItemSpecification"],S["app.InventoryManager"]=oldspecs,oldim gm.m["register(app.ItemIconData)"]=nil gm.m.get_GameObject=nil sdk.create_resource=nil sdk.create_userdata=cu os.clock=clock load("Level/c02_Player/x",E) end
+eq(ERR,nil,"no errors with items") 
+-- adding works but the game throws afterwards, with all quick slots taken
+do local im=S["app.InventoryManager"] local add=im.m.createAndAddItem im.m.createAndAddItem=function(...) add(...) error("Invoke threw an exception") end
+bag={} made={} load("Blank/trainer_heisenberg_c02/x",H) step() eq(#made,6,"all items at once") eq(ERR,nil,"and nothing reported") im.m.createAndAddItem=add end
+-- the game missed him while loading: no rooms around him
+do local asked,wait=0,true local room_fields={PlMoveController=false} local rooms rooms=obj("rooms",{get_CannotUpdate=function() return wait end,requestEnableUpdate=function() asked=asked+1 if asked==2 then room_fields.PlMoveController=1 end end},room_fields) S["app.EnvSceneManager"]=rooms
+load("Blank/trainer_heisenberg_c02_tps/x",H) step() step() eq(asked,0,"not before the game itself asked") wait=false step() eq(asked,1,"asks again") step() eq(asked,2,"until he is found") step() eq(asked,2,"then stops") eq(ERR,nil,"without errors")
+room_fields.PlMoveController=false load("Level/c02_Player/x",E) step() step() eq(asked,2,"never for Ethan") S["app.EnvSceneManager"]=nil end
+-- a blade that lost its "loading" status is cancelled, a normal one is left alone
+do local cancels,loading,st=0,true,{CurrentState=1} local cc=obj("shells",{requestInterruptLoading=function() cancels=cancels+1 st.CurrentState=0 end},st)
+local old,olds=cont.m.get_scrapBulletController,status.m.get_isLoadingScrap cont.m.get_scrapBulletController=function() return cc end status.m.get_isLoadingScrap=function() return loading end
+load("Blank/trainer_heisenberg_c02_tps/x",H) step() step() step() eq(cancels,0,"charging is left alone") loading=false step() eq(cancels,0,"not at once") step() eq(cancels,1,"a stuck blade is cancelled") step() step() eq(cancels,1,"once") eq(ERR,nil,"without errors")
+st.CurrentState=1 load("Level/c02_Player/x",E) step() step() step() eq(cancels,1,"never for Ethan") cont.m.get_scrapBulletController,status.m.get_isLoadingScrap=old,olds end
+-- healing cleans up twice, the second time without the item: that must not fail for ever
+do local item,done,said=nil,true,0 local oldeq=cont.m.get_equipController cont.m.get_equipController=function() return obj("equip",{get_usingItem=function() return item end}) end
+local use=obj("use",{}) use.get_field=function(_,f) if f=="isUseItemCompleted" then return done end end use.set_field=function(_,f,v) eq(f,"isUseItemCompleted","only that") done=v said=said+1 end
+local cleanup=hooks["<processUseItem>b__3"] eq(cleanup~=nil,true,"healing cleanup is hooked") ERR=nil load("Blank/trainer_heisenberg_c02_tps/x",H) step()
+item=obj("item",{}) eq(cleanup[1]({0,use.addr}),nil,"the first cleanup runs") eq(done,true,"unchanged") item=nil eq(cleanup[1]({0,use.addr}),nil,"the second runs too") eq(done,false,"but does not ask for the item") cleanup[1]({0,use.addr}) eq(said,1,"once")
+eq(cleanup[2](7),7,"result kept") eq(ERR,nil,"without errors") cont.m.get_equipController=oldeq end
+-- his Magnetic Field switches without the manager only The Mercenaries has
+do local fd2=sdk.find_type_definition local manager,log2,mode,dash=nil,{},nil,0 local function note(n) return function(...) local t={n} for _,v in ipairs{...} do t[#t+1]=tostring(v) end log2[#log2+1]=table.concat(t," ") end end
+local function said2() local r=table.concat(log2,", ") log2={} return r end
+local NORMAL,MAGNET=obj("normal",{get_address=501}),obj("magnet",{get_address=502}) ptr[501],ptr[502]=NORMAL,MAGNET
+sdk.find_type_definition=function(t) if t=="app.Pl4000.PlayerDefine.Mode" then return {get_field=function(_,f) return {get_data=function() return f=="Magnetized" and MAGNET or NORMAL end} end} end
+ if t=="GameObjectExtension" then return {get_method=function(_,m) return {call=function(_,_,o,u,d) note("field")(o._n,u,d) end} end} end
+ if t=="app.MercenariesUtility" then return {get_method=function(_,m) return {call=function() return m=="get_CacheAbilityManager" and manager or nil end} end} end return fd2(t) end
+local function level(n) return obj("mode config",{get_moveSpeedLevel=n}) end
+local core=obj("core",{get_magnetField=obj("field"),get_uniqueParameter=obj("unique",{get_modeChange=obj("config",{get_normal=level(6),get_magnetaized=level(4)})})}) ptr[503]=core
+local order_=cont.m.get_characterOrder if type(order_)=="function" then order_=order_() end
+local oldcore=cont.m.get_characterCore cont.m.get_characterCore=function() return core end cont.m.get_floatingScrapController=obj("scrap",{endLifting=note("drop")})
+order_.m.requestMercenariesAgility=note("speed") status.m.get_electroDashLevel=function() return dash end status.m.set_pl4000Mode=function(m) mode=m note("mode")(m._n) end status.m.get_pl4000Mode=function() return mode end
+local function switch(m) return hooks.changeMode[1]({0,503,m}) end local function timer(id) return hooks.getTotalMilliseconds[1]({0,0,id,1}) end
+load("Blank/trainer_heisenberg_c02_tps/x",H) ERR=nil said2()
+eq(switch(502),"skip","field on without the manager") eq(said2(),"field field true true, mode magnet, speed 3","shown, on, and slower")
+eq(switch(501),"skip","field off") eq(said2(),"drop, field field false false, mode normal, speed 5","scrap dropped, hidden, off, normal speed")
+dash=2 eq(hooks.notifyRefreshElectroDashLevel[1]({0,0}),"skip","Electro-static Shuffle too") eq(said2(),"speed 7","faster") switch(502) eq(said2(),"field field true true, mode magnet, speed 3","but not with the field on") hooks.notifyRefreshElectroDashLevel[1]({0,0}) eq(said2(),"speed 3","nor when turned on then")
+eq(timer(0x9C454084),"skip","its statistics timer is not asked for") eq(timer(5),nil,"other timers are") eq(ERR,nil,"no errors with the field")
+manager=obj("manager",{get_Valid=true}) eq(switch(501),nil,"The Mercenaries does it itself") eq(timer(0x9C454084),nil,"with its timer") eq(said2(),"","untouched") manager=nil
+load("Level/c02_Player/x",E) eq(switch(502),nil,"nothing for Ethan") eq(said2(),"","nothing at all") cont.m.get_characterCore=oldcore cont.m.get_floatingScrapController=nil sdk.find_type_definition=fd2 end
+-- the flashbang's own effect crashes the game for our characters, so they get a copy, and Ethan his own
+do local id=1839283402 local res="own" local crs=sdk.create_resource
+local function holder(n) local h=obj(n) h.add_ref=function() return h end return h end
+local own,copy=holder("own"),holder("copy") res=own
+sdk.create_resource=function(t,f) if t~="via.effect.EffectResource" then return crs(t,f) end if NOFLASH then return nil end assert(f=="vfx/editor/trainer/trainer_flash.efx") local r r={add_ref=function() return r end,create_holder=function() return copy end} return r end
+local element=obj("el",{getResourcesCount=1,getResources=function() return res end,setResources=function(_,h) res=h end})
+ptr[901]=obj("bomb",{get_createOwnerId=function() return id end}) ptr[902]=obj("expert",{},{DataList=list{obj("data",{},{Elements=list{element}})}})
+local function throw() hooks.callExplodeEff[1]({0,901}) local r=hooks.playEffect[1]({0,902}) hooks.callExplodeEff[2](0) return r end
+cbs.on_script_reset() CFG=saved cbs={} dofile(SCRIPT) NOFLASH=true load("Blank/trainer_heisenberg_c02_tps/x",H) eq(throw(),"skip","no copy: no effect instead of a crash") eq(res,own,"data untouched") NOFLASH=nil ERR=nil
+load("Level/c02_Player/x",E) load("Blank/trainer_mercchris_c02/x",C)
+eq(throw(),nil,"with the copy it plays") eq(res,copy,"the copy, not the original") eq(ERR,nil,"no errors with the copy") res=copy
+res=own id=1 eq(throw(),nil,"other bombs play") eq(res,own,"with their own effect") id=1839283402 throw() eq(res,copy,"ours again")
+ERR=nil load("Level/c02_Player/x",E) id=1131327709 eq(throw(),nil,"Ethan's plays") eq(res,own,"with his own effect") eq(ERR,nil,"without errors") sdk.create_resource=crs end
+-- one blast breaks dozens of windows: only a few may throw glass, or the game runs out of memory for it
+do local mt mt={__sub=function(a,b) return setmetatable({x=a.x-b.x},mt) end,__index={length=function(v) return math.abs(v.x) end}} local function at_x(x) return obj("tr",{get_Position=setmetatable({x=x},mt)}) end
+local oldtr=go.m.get_Transform local where=0 ptr[903]=obj("window",{get_GameObject=obj("wgo",{get_Transform=function() return at_x(where) end})})
+local function burst(n,x) where=x local shown=0 for _=1,n do if hooks.playElement[1]({0,903})~="skip" then shown=shown+1 end end return shown end
+load("Blank/trainer_heisenberg_c02_tps/x",H) go.m.get_Transform=function() return at_x(0) end ERR=nil
+at=at+10 eq(burst(40,5),3,"nearby: a few of forty") eq(burst(5,5),0,"no more right after") at=at+4 eq(burst(1,5),1,"later there is room again")
+at=at+4 eq(burst(40,50),1,"far away: hardly any") eq(burst(40,5),2,"which leaves room for the near ones") eq(ERR,nil,"no errors")
+at=at+4 go.m.get_Transform=function() error("boom") end eq(burst(1,5),0,"left out if it cannot tell") ERR=nil go.m.get_Transform=oldtr
+load("Level/c02_Player/x",E) eq(burst(40,5),40,"nothing changes for Ethan") end
+do
+-- while loading, the player's components are not a list yet
+local comps=go.m.get_Components go.m.get_Components=function() return {} end PL=false tick() PL=true tick() eq(ERR,nil,"unfinished player: no error") go.m.get_Components=comps tick()
+end
+full=true bag={} made={} load("Blank/trainer_mercchris_c02/x",C) step() step() eq(#made>=2,true,"keeps trying when the inventory is full") full=false step() eq(bag[FISTS],1,"until there is room")
+char(1) S["app.ItemSpecification"],S["app.InventoryManager"]=oldspecs,oldim gm.m["register(app.ItemIconData)"]=nil gm.m.get_GameObject=nil sdk.create_resource=function(t) assert(t=="via.effect.EffectResource") local r r={add_ref=function() return r end,create_holder=function() return r end} return r end sdk.create_userdata=cu os.clock=clock load("Level/c02_Player/x",E) end
 -- the uninjured parts come back whatever hides them
 local function body(off) local m m={off=off,o=obj("mesh",{getPartsEnable=function(i) return not m.off[i] end,setPartsEnable=function(i,v) m.off[i]=not v or nil m.sets=(m.sets or 0)+1 end})} return m end
 local function hidden(m) local t={} for i=0,7 do if m.off[i] then t[#t+1]=i end end return table.concat(t," ") end

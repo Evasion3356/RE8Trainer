@@ -2686,7 +2686,7 @@ local function in_cutscene()
     if not solver or view_camera:get_field("RideVehicleObject") then return false end
     local kind = solver:get_field("<currentType>k__BackingField")
     local value = kind and kind:get_field("Value") -- nil in third person
-    return value ~= nil and value ~= 0 -- 0: MaximumOperatable
+    return value ~= nil and value ~= 0 and value ~= 14 -- 0: MaximumOperatable, 14: Sniper (rifle scope)
 end
 
 local function update_esp()

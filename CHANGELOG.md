@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed ESP and the aimbot circle disappearing while looking through a rifle scope.
+
 ## 1.1.0 — 2026-12-30
 
 - Play as (experimental): play the story as Chris, Mercenaries Chris, Heisenberg or Lady Dimitrescu. Needs LooseFileLoader turned on in REFramework. Not tested through the whole story, so expect scenes that break, and use a separate save.

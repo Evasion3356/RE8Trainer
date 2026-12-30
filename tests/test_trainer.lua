@@ -302,7 +302,7 @@ near.x,near.z=-1,10 far.dead=true yaw,pitch=-175,0 step() eq(off(near,1.7)<0.01,
 saved.aim_smooth=10.0 yaw,pitch=0,0 local before=off(near,1.7) step() local after=off(near,1.7) eq(after<before and after>0.5,true,"smoothing turns part of the way") for _=1,60 do step() end eq(off(near,1.7)<0.05,true,"and gets there")
 status.m.get_isEventActionActive=true yaw,pitch=0,0 step() eq(yaw,0,"no aim during events") eq(#shapes,0,"nothing drawn during events") status.m.get_isEventActionActive=nil
 local kind={Value=0} extra.BaseTransSolver=obj("solver",{},{["<currentType>k__BackingField"]=obj("kind",{},kind)}) step() eq(#shapes>0,true,"drawn while the player moves the camera")
-kind.Value=2 step() eq(#shapes,0,"nothing drawn while the game moves the camera") extra.RideVehicleObject=obj("boat") step() eq(#shapes>0,true,"still drawn in vehicles") extra.RideVehicleObject=nil kind.Value=0 step() eq(#shapes>0,true,"back after the cutscene") kind.Value=nil step() eq(#shapes>0,true,"drawn in third person")
+kind.Value=2 step() eq(#shapes,0,"nothing drawn while the game moves the camera") extra.RideVehicleObject=obj("boat") step() eq(#shapes>0,true,"still drawn in vehicles") extra.RideVehicleObject=nil kind.Value=14 step() eq(#shapes>0,true,"drawn through a rifle scope") kind.Value=0 step() eq(#shapes>0,true,"back after the cutscene") kind.Value=nil step() eq(#shapes>0,true,"drawn in third person")
 do -- triggerbot
 local real=os.clock local now=real() os.clock=function() return now end
 local function asks(id) return fire("isRequested",{0,0,id,false},function() return 0 end) end

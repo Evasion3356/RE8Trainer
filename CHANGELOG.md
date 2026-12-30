@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Fixed ESP and the aimbot circle disappearing while looking through a rifle scope.
+- Fixed ESP and the aimbot circle disappearing while looking through a rifle scope, when hit, and during other moves that limit the view, such as crouching and quick turns.
+- ESP is now also hidden during full screen movies.
 
 ## 1.1.0 — 2026-12-30
 

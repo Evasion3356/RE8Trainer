@@ -2677,16 +2677,30 @@ local function update_visibility()
     end
 end
 
--- Scripted events, or the game moving the camera itself. In a vehicle it always does, so
--- only the event counts there, and in third person, where the camera types are different.
+-- Values of app.PlayerCamera.CameraType that take the view away from the player. The others
+-- also appear in normal play: 2 (ElasticRotation) when hit or crouching, 9 is the quick turn,
+-- 12 the ballista, 14 a rifle scope.
+local CUTSCENE_CAMERAS = {
+    [6] = true,  -- FullAnimation
+    [7] = true,  -- InterpRotation2FullAnim
+    [10] = true, -- Freeze
+    [11] = true, -- Fixed
+    [15] = true, -- PhotoMode
+}
+
+-- Scripted events, full screen movies, or the game moving the camera itself. In a vehicle it
+-- always does, so the camera does not count there, nor in third person, where the camera types
+-- are different. The game's own isCutScene flag is missing on most events of chapter 2.
 local function in_cutscene()
     if try_call(player.status, "get_isEventActionActive") then return true end
+    local movies = sdk.get_managed_singleton("app.MovieManagerApp")
+    if try_call(movies, "get_IsPlayingFullScreenMovie") then return true end
     local view_camera = player.container:call("get_playerCamera")
     local solver = view_camera and view_camera:get_field("BaseTransSolver")
     if not solver or view_camera:get_field("RideVehicleObject") then return false end
     local kind = solver:get_field("<currentType>k__BackingField")
     local value = kind and kind:get_field("Value") -- nil in third person
-    return value ~= nil and value ~= 0 and value ~= 14 -- 0: MaximumOperatable, 14: Sniper (rifle scope)
+    return CUTSCENE_CAMERAS[value] == true
 end
 
 local function update_esp()

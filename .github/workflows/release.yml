@@ -58,6 +58,7 @@ jobs:
       - name: Test
         run: |
           pip install lupa
+          python tests/test_player_scenes.py
           python tests/run_tests.py
 
       - name: Build release zip

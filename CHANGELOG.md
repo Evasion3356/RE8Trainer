@@ -1,23 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 — 2026-12-30
 
-- Fixed an error while the game is loading.
-- Added "Close the Duke's shop" for when the shop opened from the menu does not close by itself. It is also closed when the scripts are reset.
+- Play as (experimental): play the story as Chris, Mercenaries Chris, Heisenberg or Lady Dimitrescu. Needs LooseFileLoader turned on in REFramework. Not tested through the whole story, so expect scenes that break, and use a separate save.
+- The Mercenaries characters bring their own weapons, which are stored in your saves. The Mercenaries page upgrades them, refills flashbangs and wine, and fills Lady Dimitrescu's Thrill gauge.
+- Lady Dimitrescu cannot push shelves or ride the boat. She is of normal height during scripted scenes, and crouches where others crawl.
+- Abilities: 38 abilities from The Mercenaries for the story, 14 of them for everyone.
 - Fixed god mode, ignore hits, one-hit kills and the damage multiplier, which had no effect.
-- Abilities: 38 abilities from The Mercenaries for the story, and an Onslaught gauge that stays full for Mercenaries Chris.
-- Scripted scenes now find the character chosen with "Play as". Before, they looked for Ethan and you could walk around during them.
-- Characters chosen with "Play as" keep their hands when the story injures Ethan.
+- Fixed an error while the game is loading.
 - ESP, aimbot and triggerbot now ignore the Duke, who showed up as em4070.
-- The Mercenaries characters get their weapons in the story: Chris's fists, handgun, rifle and knife, Heisenberg's hammer, scrap launcher, sawblades, flashbangs and Magnetic Field, Lady Dimitrescu's claws, vanity, insects and wine. These items are stored in your saves.
-- The Mercenaries characters' gear can be upgraded on the Mercenaries page, with the stats and levels it has in The Mercenaries.
-- Flashbangs and Lady Dimitrescu's wine come back one a minute, up to two. "Refill now" on the same page gives them at once.
-- Fixed the empty world around characters that load slowly.
-- Fixed Heisenberg getting stuck while turning on Magnetic Field.
-- Fixed Heisenberg getting stuck some time after healing.
-- Lady Dimitrescu is of normal height during scripted scenes, which put her in ceilings and walls, and lower while crouching. She has no animations for crawling and squeezing, so she crouches through low passages and walks through gaps. First Aid Meds heal her at once, also with the heal key when she has no wine left. "Normal height" keeps her at normal height all the time. The Mercenaries page can fill her Thrill gauge or keep it full.
-- Fixed Heisenberg's abilities, which never applied, and Lady Dimitrescu's Thrill gauge.
-- Play as (experimental): play the story as Chris, Mercenaries Chris, Heisenberg or Lady Dimitrescu. Needs LooseFileLoader turned on in REFramework.
+- Added "Close the Duke's shop" for when the shop opened from the menu does not close by itself. It is also closed when the scripts are reset.
 
 ## 1.0.0 — 2026-12-27
 

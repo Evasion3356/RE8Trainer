@@ -19,7 +19,7 @@ Settings are saved in `reframework/data/re8_trainer.json`.
 | Page | Options |
 |---|---|
 | Player | God mode, ignore hits, heal, save/load position, move speed, game speed, the Duke's permanent boosts and extra inventory space, play the story as another character |
-| Combat | No reload, unlimited items and reserve ammo, no recoil, no spread, one-hit kills, damage multiplier, fire rate, freeze enemies |
+| Combat | No reload, unlimited items and reserve ammo, no recoil, no spread, one-hit kills, damage multiplier, fire rate, freeze enemies, choice of crosshair with its look, size and color |
 | Abilities | The Mercenaries' abilities in the story, such as Blade Master, Magic Magazine or Gruesome Gourmet |
 | ESP and aimbot | Boxes, names, distance, health and lines for enemies, colored by whether they are in the open. Aimbot with aim point, area, smoothing and a line-of-sight check. Triggerbot that fires when an enemy is under the crosshair |
 | Weapons | Add weapons, change upgrades, add or remove attachments |

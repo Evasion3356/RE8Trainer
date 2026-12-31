@@ -164,10 +164,49 @@ eq(SHOOTS,6,"all six player gun classes hooked")
 fire("shoot",{0,pg.addr},shot) eq(seen,"2.0,3.0,0.5,0.25","shot unchanged when off")
 set("No recoil",true) fire("shoot",{0,pg.addr},shot) eq(seen,"0.0,0.0,0.5,0.25","recoil removed during shot") eq(cur(),"2.0,3.0,0.5,0.25","recoil restored after")
 set("No recoil",false) set("No spread",true) fire("shoot",{0,pg.addr},shot) eq(seen,"2.0,3.0,0.0,0.0001","spread removed during shot") eq(cur(),"2.0,3.0,0.5,0.25","spread restored after")
-local ret=obj("ret",{setHolding=function(id) HOLD=id end})
-for _,m in ipairs{"setFiring","setRoughHolding"} do HOLD=nil
- set("No spread",false) eq(hooks[m][1]({0,ret.addr,77}),nil,m.." untouched when off") eq(HOLD,nil,m.." not replaced when off")
- set("No spread",true) eq(hooks[m][1]({0,ret.addr,77}),"skip",m.." skipped") eq(HOLD,77,m.." shows steady crosshair") end
+set("No spread",false)
+-- Crosshair: the shared weapon spec only holds the picked type while the crosshair is set up.
+do local R={ReticleTypeHash=3963529169} local sp=obj("isp",{get_weapon=obj("wsp",{},R)}) local C={WeaponID=5}
+ local during local function setup() return fire("setupTypePanel",{0,0,sp.addr},function() during=R.ReticleTypeHash return 0 end) end
+ local combo=imgui.combo local function pick(i) imgui.combo=function(l,v,t) if l=="##Crosshair" then eq(#t,11,"default and 10 crosshairs") return true,i end return combo(l,v,t) end ui() imgui.combo=combo end
+ local asked,open=nil,true local order=obj("ro",{setWeaponID=function(id) asked=id end})
+ cont.m.get_playerReticleController=obj("rc",{reticleHandleOrder=function() return open and order or nil end},C)
+ setup() eq(during,3963529169,"crosshair unchanged by default") tick() eq(C.WeaponID,5,"crosshair not reopened by default")
+ pick(5) eq(saved.crosshair,5,"crosshair saved") tick() eq(C.WeaponID,0,"crosshair set up again after a change") eq(asked,5,"a hidden crosshair too") asked=nil
+ C.WeaponID=5 tick() eq(C.WeaponID,5,"only once") eq(asked,nil,"asked only once") open=false
+ setup() eq(during,2384002380,"picked crosshair during setup") eq(R.ReticleTypeHash,3963529169,"spec restored after")
+ R.ReticleTypeHash=0 setup() eq(during,0,"weapon without a crosshair left alone") R.ReticleTypeHash=4204964231 setup() eq(during,4204964231,"mine sign left alone") R.ReticleTypeHash=3963529169
+ eq(fire("setupTypePanel",{0,0,0},function() return 7 end),7,"no spec: no error")
+ pick(1) tick() eq(C.WeaponID,0,"set up again for the default") eq(asked,nil,"no crosshair: nothing to ask") setup() eq(during,3963529169,"default is back")
+ Vector3f={new=function(x,y,z) return {x=x,y=y,z=z} end} Vector4f={new=function(x,y,z,w) return {x=x,y=y,z=z,w=w} end}
+ -- Look and size. This type is twice as wide when not aiming.
+ local did,size={},nil local names={"setHolding","setRoughHolding","setFiring"}
+ local ret=obj("ret",{}) for _,m in ipairs(names) do ret.m[m]=function(id) if hooks[m][1]({0,ret.addr,id})~="skip" then did[#did+1]=m..id end end end
+ local function play() did={} for _,m in ipairs(names) do ret:call(m,77) end return table.concat(did," ") end
+ local normal="setHolding77 setRoughHolding77 setFiring77"
+ local color local panel=obj("panel",{set_Scale=function(v) size=v.x end,set_ColorScale=function(v) color=v.x..","..v.y..","..v.z..","..v.w end}) order.m.get_driver=obj("driver",{get_typeMainPanel=panel}) open=true
+ eq(play(),normal,"looks unchanged by default") set("No spread",true) eq(play(),normal,"no spread leaves the crosshair alone") set("No spread",false)
+ tick() eq(size,nil,"size untouched by default")
+ C.WeaponID=5 click("Always aiming##crosshair_look") eq(C.WeaponID,0,"look applied at once") eq(play(),"setHolding77 setHolding77 setHolding77","always aiming")
+ click("Always not aiming##crosshair_look") eq(play(),"setRoughHolding77 setRoughHolding77 setRoughHolding77","always not aiming")
+ click("Game default##crosshair_look") eq(play(),normal,"look back to default")
+ local function sized(m) ret:call(m,77) tick() return size end
+ local slider=imgui.slider_float local function slide(n) imgui.slider_float=function(l,v,...) if l=="##Size" or l=="##crosshair_size" then return true,n end return slider(l,v,...) end ui() imgui.slider_float=slider eq(saved.crosshair_size,n,"size saved") end
+ set("Fixed size",true) eq(sized("setHolding"),1.0,"0 is the aiming size") eq(sized("setRoughHolding"),0.5,"and as narrow when not aiming")
+ did={} ret:call("setFiring",77) eq(did[1],"setRoughHolding77","no kick when firing")
+ slide(1.0) eq(sized("setRoughHolding"),1.0,"1 is the widest") eq(sized("setHolding"),2.0,"and as wide when aiming")
+ R.ReticleTypeHash=4204964231 setup() eq(sized("setHolding"),1.0,"mine sign not resized") R.ReticleTypeHash=3963529169 setup() eq(sized("setHolding"),2.0,"resized again")
+ set("Fixed size",false) eq(sized("setHolding"),1.0,"size back to normal") eq(color,"1.0,1.0,1.0,1.0","color untouched by the size")
+ -- Color
+ sdk.create_managed_string=function(s) local o=obj(s) o.add_ref=function() return o end return o end
+ local option=function() local v=hooks.getStringValue[2](7) return v==7 and 7 or ptr[v]._n end
+ eq(option(),7,"game's own color by default") C.WeaponID=5 set("Custom color",true) tick() eq(C.WeaponID,0,"color applied at once")
+ eq(option(),"DEFAULT","tinted from white") eq(color,"0.0,1.0,1.0,1.0","custom color")
+ imgui.color_edit3=function() return true,{x=0.5,y=0.25,z=0.75} end ui() imgui.color_edit3=nil tick() eq(color,"0.5,0.25,0.75,1.0","picked color") eq(saved.crosshair_b,0.75,"color saved")
+ set("Custom color",false) set("Rave mode",true) tick() local one=color tick() eq(one~=color,true,"rave changes every frame") eq(option(),"DEFAULT","rave tints from white too")
+ R.ReticleTypeHash=4204964231 setup() tick() eq(color,"1.0,1.0,1.0,1.0","mine sign keeps its color") R.ReticleTypeHash=3963529169 setup()
+ C.WeaponID=5 set("Rave mode",false) tick() eq(color,"1.0,1.0,1.0,1.0","color back to normal") eq(option(),7,"and the game's option") eq(C.WeaponID,0,"game's color shown again")
+ eq(ERR,nil,"no crosshair errors") open=false end
 gun.m.get_isPlayerEquip=false set("No reload",true) eq(fire("get_isLoadNumInfinity",{0,gun.addr},r(0)),0,"other people's guns not infinite")
 gun.m.get_isPlayerEquip=true eq(fire("get_isLoadNumInfinity",{0,gun.addr},r(0)),1,"player's gun infinite")
 do local flow=obj("flow",{get_isExecute=function() return SAVING end,requestSlotSaveData=function() if FAIL then error("boom") end SAVING=true end}) S["app.SaveLoadFlowManager"]=flow SAVING=false PAUSE=false

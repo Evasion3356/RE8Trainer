@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Crosshair: use one of 10 of the game's own crosshairs for every weapon, on the Combat page. It can always show its aiming or not aiming look, and stay at a fixed size.
+- Crosshair color: any color instead of the game's four, and a rave mode.
+- No spread no longer changes the crosshair. Use the new fixed size at 0 for that.
 - Fixed ESP and the aimbot circle disappearing while looking through a rifle scope, when hit, and during other moves that limit the view, such as crouching and quick turns.
 - ESP is now also hidden during full screen movies.
 

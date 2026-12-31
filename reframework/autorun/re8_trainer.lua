@@ -74,6 +74,15 @@ local cfg = {
     free_craft = false,
     no_recoil = false,
     no_spread = false,
+    crosshair = 1,         -- index into files.crosshair.labels
+    crosshair_look = 1,    -- index into files.crosshair.looks
+    crosshair_fixed = false, -- always crosshair_size wide
+    crosshair_size = 0.0,  -- 0: as when aiming, 1: the widest
+    crosshair_color = false, -- use the three below, 0 to 1
+    crosshair_r = 0.0,
+    crosshair_g = 1.0,
+    crosshair_b = 1.0,
+    crosshair_rave = false, -- a random color each frame
     one_hit_kill = false,
     damage_mult = 1.0,
     fire_rate = 1.0,
@@ -1010,14 +1019,145 @@ end, function(ret)
     return ret
 end)
 
--- The crosshair does not follow the real spread: it plays an animation per state. Swap
--- the kick when firing and the wide "rough" state for the steady one.
-for _, name in ipairs({ "setFiring", "setRoughHolding" }) do
+-- The game has 12 crosshairs (app.ReticleTypes), and each weapon's spec names one. The spec is
+-- shared, so it is only changed while the crosshair is set up. The Mercenaries class calls the
+-- normal one and then looks at the spec again, so both are hooked.
+files.crosshair = {
+    applied = "1 1 false false", -- the settings the crosshair was last set up with
+    labels = { -- Type0 to Type9 after the first, named after how they look in play
+        "Game default",
+        "Cross, dot when aiming",
+        "Side arcs, circle when aiming",
+        "Three lines, with a dot when aiming",
+        "Ring of 12 lines",
+        "Three lines and an arc, with a dot when aiming",
+        "Diagonal cross, dot when aiming",
+        "Arcs and diagonals, small arcs when aiming",
+        "Thick ring with lines, ring when aiming",
+        "Double ring",
+        "Thick ring with lines, double when aiming",
+    },
+    hashes = { -- Type0 to Type9
+        1858937131, 3128450696, 3963529169, 2384002380, 1783881791, 2806242467,
+        1608119504, 2438217788, 2717798626, 347229856 },
+    -- What may be replaced: also Type11, which only The Mercenaries can show. Not Type10, the
+    -- sign that a mine cannot be placed.
+    known = { [1190280554] = true },
+    looks = { "Game default", "Always aiming", "Always not aiming" },
+    states = { false, "setHolding", "setRoughHolding" }, -- what plays each look
+    -- How much wider Type0 to Type9 are when not aiming, measured on screenshots for Type2, 4, 6,
+    -- 7 and 9. The dots and circles are guesses.
+    ratios = { 2.0, 2.0, 2.0, 1.0, 2.0, 2.0, 2.8, 1.0, 1.0, 1.0 },
+    ratio = {}, -- by hash
+    type = nil, -- hash of the type on screen, nil for the mine sign
+    steady = "setHolding", -- the look on screen
+    scale = 1.0,
+}
+for i, hash in ipairs(files.crosshair.hashes) do
+    files.crosshair.known[hash] = true
+    files.crosshair.ratio[hash] = files.crosshair.ratios[i]
+end
+
+for _, name in ipairs({ "GUIReticle", "GUIRogueReticle" }) do
+    hook("app." .. name, "setupTypePanel", function(args)
+        local wanted = files.crosshair.hashes[cfg.crosshair - 1]
+        local spec = sdk.to_managed_object(args[3])
+        local weapon = spec and spec:call("get_weapon")
+        local own = weapon and weapon:get_field("ReticleTypeHash")
+        files.crosshair.type = files.crosshair.known[own or 0] and (wanted or own) or nil
+        if not wanted or not files.crosshair.type then return end -- none, or the mine sign
+        local s = thread.get_hook_storage()
+        s.weapon, s.own = weapon, own
+        weapon:set_field("ReticleTypeHash", wanted)
+    end, function(ret)
+        local s = thread.get_hook_storage()
+        if s.weapon then s.weapon:set_field("ReticleTypeHash", s.own) end
+        return ret
+    end)
+end
+
+-- The crosshair does not follow the real spread: it plays an animation per state. A fixed look or
+-- size also leaves out the kick when firing.
+function files.crosshair.state(name)
+    local c = files.crosshair
+    if not c.type then return name end
+    local look = c.states[cfg.crosshair_look]
+    if name ~= "setFiring" then
+        c.steady = look or name
+        return c.steady
+    end
+    return (look or cfg.crosshair_fixed) and c.steady or name
+end
+
+for _, name in ipairs({ "setHolding", "setRoughHolding", "setFiring" }) do
     hook("app.GUIReticleOrder", name, function(args)
-        if not cfg.no_spread then return end
-        sdk.to_managed_object(args[2]):call("setHolding", sdk.to_int64(args[3]) & 0xFFFFFFFF)
+        local state = files.crosshair.state(name)
+        if state == name then return end
+        sdk.to_managed_object(args[2]):call(state, sdk.to_int64(args[3]) & 0xFFFFFFFF)
         return sdk.PreHookResult.SKIP_ORIGINAL
     end, function(ret) return ret end)
+end
+
+-- Both looks get the same width: the one for not aiming is drawn wider, so it is scaled down.
+function files.crosshair.wanted_scale()
+    local ratio = files.crosshair.ratio[files.crosshair.type or 0]
+    if not cfg.crosshair_fixed or not ratio then return 1.0 end
+    local aiming = 1.0 + math.max(0.0, math.min(1.0, cfg.crosshair_size)) * ((ratio > 1.0 and ratio or 2.0) - 1.0)
+    return files.crosshair.steady == "setRoughHolding" and aiming / ratio or aiming
+end
+
+function files.crosshair.colored() return cfg.crosshair_color or cfg.crosshair_rave end
+
+function files.crosshair.wanted_color()
+    if not files.crosshair.type then return 1.0, 1.0, 1.0 end -- the mine sign
+    if cfg.crosshair_rave then return math.random(), math.random(), math.random() end
+    if cfg.crosshair_color then return cfg.crosshair_r, cfg.crosshair_g, cfg.crosshair_b end
+    return 1.0, 1.0, 1.0
+end
+
+-- The panel around all types: the game's animations for aiming and firing are on those inside.
+function files.crosshair.style(order, scale, r, g, b)
+    local driver = order and order:call("get_driver")
+    local panel = driver and driver:call("get_typeMainPanel")
+    if not panel then return end
+    panel:call("set_Scale", Vector3f.new(scale, scale, 1.0))
+    panel:call("set_ColorScale", Vector4f.new(r, g, b, 1.0))
+end
+
+-- The color from the game's options is an animation: RED, GREEN, BLUE, or DEFAULT for white. Ours
+-- is multiplied with it, so it needs white. Only the crosshair calls getStringValue.
+hook("app.GameOptionManager", "getStringValue", nil, function(ret)
+    if not files.crosshair.colored() then return ret end
+    local c = files.crosshair
+    c.white = c.white or sdk.create_managed_string("DEFAULT"):add_ref()
+    return sdk.to_ptr(c.white:get_address())
+end)
+
+-- A visible crosshair is set up again, with its aiming state, when the weapon differs from the
+-- one the game remembers. A hidden one is not: the game just remembers the weapon. So that one
+-- is asked directly. Without a crosshair, the next one is set up anyway.
+function files.crosshair.update()
+    local c = files.crosshair
+    local settings = cfg.crosshair .. " " .. cfg.crosshair_look .. " " .. tostring(cfg.crosshair_fixed)
+        .. " " .. tostring(c.colored())
+    c.styled = c.styled or cfg.crosshair_fixed or c.colored() -- once on, keep going to set it back
+    if not player or (c.applied == settings and not c.styled) then return end
+    local controller = player.container:call("get_playerReticleController")
+    if not controller then return end
+    local order = controller:call("reticleHandleOrder")
+    if c.applied ~= settings then
+        c.applied = settings
+        local weapon = controller:get_field("WeaponID")
+        if order and weapon ~= 0 then order:call("setWeaponID", weapon) end
+        controller:set_field("WeaponID", 0)
+    end
+    if c.styled then
+        -- Eased, as the game also fades from one look to the other.
+        local now = os.clock()
+        c.scale = c.scale + (c.wanted_scale() - c.scale) * math.min(1.0, (now - (c.time or 0)) * 15.0)
+        c.time = now
+        c.style(order, c.scale, c.wanted_color())
+    end
 end
 
 -- Free crafting. The craft menu asks getTotalStackSize for every material, so that is
@@ -2831,6 +2971,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
     targeting("aimbot", update_aimbot)
     targeting("triggerbot", update_triggerbot)
     guarded("buttons", update_buttons)
+    guarded("crosshair", files.crosshair.update)
     guarded("rooms", files.update_rooms)
     guarded("weapons", files.update_kit)
     guarded("size", files.size.update)
@@ -2862,6 +3003,12 @@ re.on_script_reset(function()
     if player and player.thin then
         pcall(function()
             player.container:call("get_moveController"):get_field("CharacterController"):call("set_Radius", files.size.radius)
+        end)
+    end
+    if files.crosshair.styled and player then
+        pcall(function()
+            local order = player.container:call("get_playerReticleController"):call("reticleHandleOrder")
+            files.crosshair.style(order, 1.0, 1.0, 1.0, 1.0)
         end)
     end
     if speed_applied and player then try_call(player.order, "setMoveSpeedRate", 1.0) end
@@ -3184,6 +3331,18 @@ function ui.buttons(list)
     end
 end
 
+-- One of several, as buttons with the picked one in red: the bindings have no radio buttons.
+function ui.choice(key, labels)
+    local width = math.floor((ui.avail() - ui.px(8) * (#labels - 1)) / #labels)
+    for i, label in ipairs(labels) do
+        if i > 1 then imgui.same_line() end
+        ui.push_color(21, cfg[key] == i and COLOR.red or rgb(0x2F2527))
+        ui.scope(function() imgui.pop_style_color(1) end, function()
+            if imgui.button(label .. "##" .. key, { width, 0 }) then cfg[key] = i save_cfg() end
+        end)
+    end
+end
+
 function ui.main_button(label, fn)
     ui.push_color(21, rgb(0x7A1C27))
     ui.scope(function() imgui.pop_style_color(1) end, ui.buttons, { { label, fn } })
@@ -3287,6 +3446,26 @@ local function page_combat()
         ui.toggle("No recoil", "no_recoil", "The view no longer kicks. The gun itself still animates.")
         ui.toggle("No spread", "no_spread", "Bullets go where you aim. Shotgun pellets all hit one spot.")
         ui.multiplier("Fire rate", "fire_rate", 0.5, 10.0)
+    end)
+    ui.card("Crosshair", function()
+        local changed, v = ui.combo("Crosshair", cfg.crosshair, files.crosshair.labels)
+        if changed then cfg.crosshair = v save_cfg() end
+        ui.choice("crosshair_look", files.crosshair.looks)
+        ui.toggle("Fixed size", "crosshair_fixed", "The crosshair stays this wide, also when moving or firing.")
+        if cfg.crosshair_fixed then ui.slider("Size", "crosshair_size", 0.0, 1.0, "%.2f") end
+        ui.note("The game's own crosshairs. Some are made for one kind of weapon and may look wrong or "
+            .. "stay empty on others.")
+        ui.toggle("Custom color", "crosshair_color", "Replaces the crosshair color from the game's options.")
+        if cfg.crosshair_color then
+            ui.label("Color", ui.px(140))
+            imgui.set_next_item_width(ui.avail())
+            local picked, color = imgui.color_edit3("##crosshair_color", Vector3f.new(cfg.crosshair_r, cfg.crosshair_g, cfg.crosshair_b))
+            if picked then
+                cfg.crosshair_r, cfg.crosshair_g, cfg.crosshair_b = color.x, color.y, color.z
+                save_cfg()
+            end
+        end
+        ui.toggle("Rave mode", "crosshair_rave", "A random color every frame. Warning: this flashes very fast.")
     end)
     ui.card("Enemies", function()
         ui.toggle("One-hit kills", "one_hit_kill", "Turn off for bosses: skipping a phase can break the fight.")
@@ -3585,7 +3764,9 @@ end
 local PAGES = {
     { "Player", page_player, { "god_mode", "no_hit_reaction", "move_speed", "game_speed" } },
     { "Combat", page_combat,
-        { "infinite_mag", "infinite_items", "no_recoil", "no_spread", "one_hit_kill", "damage_mult", "fire_rate" } },
+        { "infinite_mag", "infinite_items", "no_recoil", "no_spread", "one_hit_kill", "damage_mult", "fire_rate",
+            "crosshair", "crosshair_look", "crosshair_fixed", "crosshair_color",
+            "crosshair_rave" } },
     { "Abilities", abilities.page, abilities.keys },
     { "ESP and aimbot", page_targeting, { "esp", "aimbot", "triggerbot" } },
     { "Weapons", page_weapons, {} },

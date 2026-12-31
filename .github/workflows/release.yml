@@ -7,6 +7,7 @@
 # matching the tag, create (or refresh) the GitHub release, then add the zip on
 # Nexus Mods as a new version of the mod's main file. A manual run only uploads to
 # Nexus when "nexus" is ticked, so re-running for an old tag doesn't upload twice.
+# The page text, nexus_description.bbcode, is updated under the same conditions.
 #
 # Nexus needs the NEXUS_API_KEY repository secret. NEXUS_MOD_ID is the mod's v3
 # API id, not the number in the mod page URL. NEXUS_FILE_ID is the main file to
@@ -150,3 +151,10 @@ jobs:
           update_mod_version: true
           primary_mod_manager_download: true
           changelog: ${{ steps.notes.outputs.changelog }}
+
+      # Also when the upload was skipped because the version was uploaded by hand.
+      - name: Update the Nexus description
+        if: github.event_name == 'push' || inputs.nexus
+        env:
+          NEXUS_API_KEY: ${{ secrets.NEXUS_API_KEY }}
+        run: python tools/nexus_description.py

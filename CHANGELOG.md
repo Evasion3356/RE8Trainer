@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 — 2026-12-31
+
+- Fixed the error "is not a managed object", which could turn off the aimbot, triggerbot and ESP. It most likely came from an object being destroyed while in the line of fire.
+- Errors of the aimbot, triggerbot and ESP on the Status page now include the line of the script, for bug reports.
+
 ## 1.3.0 — 2026-12-31
 
 - Silent aim, a switch under Aimbot: your view stays free, and shots go to the enemy nearest to the crosshair. Aim at something else that can be shot, such as an explosive barrel, a crate or an animal, and the shot goes there. With the triggerbot on too, it fires as soon as a visible enemy is in the area.

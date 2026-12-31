@@ -2079,6 +2079,22 @@ local function camera_pose()
     return Vector3f.new(m[3].x, m[3].y, m[3].z), Vector3f.new(-m[2].x, -m[2].y, -m[2].z), camera
 end
 
+-- The engine does not check the object behind a hit: when it was just destroyed, its address leads
+-- nowhere and REFramework raises "is not a managed object". Such a hit counts as nothing there.
+-- Any other error is passed on, see targeting().
+function files.hit_object(index)
+    local ok, hit, root = pcall(function()
+        local collidable = cast_result:call("getContactCollidable", index)
+        local go = collidable and collidable:call("get_GameObject")
+        if not go or not go:call("get_Valid") then return nil end
+        local transform = go:call("get_Transform")
+        return go, transform and transform:call("get_Root")
+    end)
+    if ok then return hit, root end
+    if not tostring(hit):find("is not a managed object", 1, true) then error(hit, 0) end
+    return nil
+end
+
 -- The same filter the game's aim assist uses to check that a target can be hit. Do not use
 -- app.CollisionManager.castRay for this: its castResult is a ref parameter, and passing the
 -- object itself makes the engine write the hit over its own type information.
@@ -2091,10 +2107,7 @@ local function cast(from, to, filter, visit)
     cast_ray:call(nil, cast_query, cast_result)
     local own = player.go:call("get_Transform")
     for i = 0, math.min(cast_result:call("get_NumContactPoints"), 16) - 1 do
-        local collidable = cast_result:call("getContactCollidable", i)
-        local hit = collidable and collidable:call("get_GameObject")
-        local transform = hit and hit:call("get_Transform")
-        local root = transform and transform:call("get_Root")
+        local hit, root = files.hit_object(i)
         if hit and hit ~= player.go and root ~= own then
             local result = visit(hit, root, i)
             if result ~= nil then return result end
@@ -3079,9 +3092,22 @@ end
 -- An error that is not a Lua error was raised inside the engine, which may be left in a bad
 -- state. Repeating it every frame can crash the game, so stop at the first one.
 local targeting_stopped, failures = false, {}
+
+-- Errors from REFramework do not say where they happened, so add the line of the script.
+function files.with_line(err)
+    err = tostring(err)
+    if err:find("%.lua:%d+:") then return err end
+    for level = 2, 20 do
+        local info = debug.getinfo(level, "l")
+        if not info then break end
+        if info.currentline > 0 then return err .. " (line " .. info.currentline .. ")" end
+    end
+    return err
+end
+
 local function targeting(what, fn)
     if targeting_stopped then return end
-    local ok, err = pcall(fn)
+    local ok, err = xpcall(fn, files.with_line)
     if ok then failures[what] = 0 return end
     failures[what] = (failures[what] or 0) + 1
     last_error = what .. ": " .. tostring(err)

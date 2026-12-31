@@ -320,7 +320,7 @@ local function late() yaw=yaw+extra.AdditionalHorizontalRotation pitch=math.max(
  extra.AdditionalHorizontalRotation=0.0 extra.AdditionalVerticalRotation=0.0 end
 local function forward() local y,p=math.rad(yaw),math.rad(pitch) return V(-math.sin(y)*math.cos(p),math.sin(p),-math.cos(y)*math.cos(p)) end
 sdk.get_primary_camera=function() return obj("camera",{get_FOV=60.0,get_WorldMatrix=function() local f=forward() return {[2]=V(-f.x,-f.y,-f.z),[3]=cam_pos} end}) end
-local WALL=nil sdk.create_instance=function(t) assert(t:find("^via.physics.CastRay"),t) local function hits() if FILTER=="DamageCheckDefault" then return HURT or {} end return WALL or {} end local o=obj(t,{set_FilterInfo=function(f) FILTER=f end,get_NumContactPoints=function() return #hits() end,getContactPoint=function() return obj("point",{},{Position=V(-1,1.7,-10)}) end,getContactCollidable=function(i) return obj("col",{get_GameObject=hits()[i+1]}) end}) o.add_ref=function() return o end return o end
+local WALL=nil sdk.create_instance=function(t) assert(t:find("^via.physics.CastRay"),t) local function hits() if FILTER=="DamageCheckDefault" then return HURT or {} end return WALL or {} end local o=obj(t,{set_FilterInfo=function(f) FILTER=f end,get_NumContactPoints=function() return #hits() end,getContactPoint=function() return obj("point",{},{Position=V(-1,1.7,-10)}) end,getContactCollidable=function(i) local h=hits()[i+1] return obj("col",{get_GameObject=function() if type(h)=="string" then error(h,0) end return h end}) end}) o.add_ref=function() return o end return o end
 local find=sdk.find_type_definition sdk.find_type_definition=function(t) local d=find(t) if not t:find("Cast") and t~="via.physics.System" then return d end
  return {get_method=function(_,m) return {call=function(_,_,q,r) if m:find("^castRay") then RAYS=(RAYS or 0)+1 assert(q._n=="via.physics.CastRayQuery" and r._n=="via.physics.CastRayResult") end return "filter" end} end} end
 local function enemy(x,z,joints,name) local e={dead=false,x=x,z=z} local tr
@@ -342,7 +342,7 @@ step() eq(#shapes,0,"nothing drawn when off") eq(yaw,0,"camera untouched when of
 set("ESP",true) step() eq(count("outline_rect"),2,"both enemies boxed") eq(shapes[1][6],0xFF40FF40,"visible colour") eq(yaw,0,"ESP does not aim")
 do local labels={} for _,s in ipairs(shapes) do if s[1]=="text" then labels[#labels+1]=s[2]:match("^%S+") end end eq(table.concat(labels,","),"Lycan,em9999_01","known enemies named, others keep their code") end
  ui() eq(seen_text["Enemies: 2 active, 2 tracked"],true,"enemy count shown") imgui.text=text
-local wall=obj("wall",{get_Transform=obj("wt",{})}) local held=obj("held",{get_Transform=obj("ht",{get_Root=near.go.m.get_Transform})}) local mine=obj("mine",{get_Transform=obj("mt",{get_Root=tr})})
+local wall=obj("wall",{get_Valid=true,get_Transform=obj("wt",{})}) local held=obj("held",{get_Valid=true,get_Transform=obj("ht",{get_Root=near.go.m.get_Transform})}) local mine=obj("mine",{get_Transform=obj("mt",{get_Root=tr})})
 local function colour() step() step() return shapes[1][6] end
 WALL={wall} eq(colour(),0xFF4060FF,"hidden colour") WALL={held,wall} eq(colour(),0xFF40FF40,"enemy hit before the wall") WALL={go,mine,wall} eq(colour(),0xFF4060FF,"player and own gun ignored") WALL={go} eq(colour(),0xFF40FF40,"nothing but the player in the way") WALL=nil step()
 RAYS=0 cbs.on_application_entry() eq(RAYS,0,"no rays while rendering")
@@ -403,11 +403,13 @@ local function shot() local r=floats{[0]=0.0,[4]=1.6,[8]=0.0,[16]=0.0,[20]=0.0,[
 frame_() eq(shot(),0.0,"aimbot leaves the shot alone") yaw,pitch=0,0 extra.AdditionalHorizontalRotation,extra.AdditionalVerticalRotation=0.0,0.0
 set("Silent aim",true) set("Triggerbot",false) HURT=nil frame_() eq(extra.AdditionalHorizontalRotation,0.0,"silent: view stays") eq(shot(),-0.1,"silent: shot goes to the nearest enemy")
 mine_=false eq(shot(),0.0,"silent: only the player's guns") mine_=true
-local parts={} local barrel=obj("barrel",{get_Name="sm70_barrel",get_Components={get_elements=function() return parts end}}) local bt=obj("bt",{get_GameObject=barrel}) bt.m.get_Root=bt barrel.m.get_Transform=bt
+local parts={} local barrel=obj("barrel",{get_Valid=true,get_Name="sm70_barrel",get_Components={get_elements=function() return parts end}}) local bt=obj("bt",{get_GameObject=barrel}) bt.m.get_Root=bt barrel.m.get_Transform=bt
 parts[1]={get_type_definition=function() return {is_a=function(_,t) return t=="app.HitController" end} end}
 set("Only enemies in the open",false) HURT,WALL={barrel,near.go},{barrel} frame_() eq(shot(),0.0,"silent: barrel under the crosshair")
 HURT={near.go,barrel} frame_() eq(shot(),-0.1,"silent: enemy in front of it") barrel.m.get_Name="em1240_00" HURT={barrel} frame_() eq(shot(),-0.1,"silent: the dead looked past") barrel.m.get_Name="sm70_barrel"
 local part=table.remove(parts) frame_() eq(shot(),-0.1,"silent: plain scenery ignored") parts[1]=part
+do local gone="sol_lua_push: 2071668662672 is not a managed object" HURT,WALL={gone,barrel},{gone,barrel} frame_() eq(shot(),0.0,"destroyed object in the ray skipped") eq(ERR,nil,"and no error")
+barrel.m.get_Valid=false HURT,WALL={barrel},{barrel} frame_() eq(shot(),-0.1,"invalid object in the ray skipped") barrel.m.get_Valid=true HURT,WALL={barrel,near.go},{barrel} end
 set("Triggerbot",true) eq(frame_() or frame_(),false,"silent trigger: not at objects") HURT=nil WALL={wall} eq(frame_() or frame_(),false,"silent trigger: not at walls")
 WALL=nil eq(frame_() or frame_(),true,"silent trigger: enemy off the crosshair") aiming=false eq(frame_() or frame_(),false,"silent trigger: only while aiming") eq(shot(),0.0,"silent: only while aiming") aiming=true
 local crow=enemy(0,-5,true,"em3000_00") crow.go.m.get_Name="em3000_00" S["app.EnemyManager"].m["getActiveEnemy()"]=list{near.conf,crow.conf} HURT={crow.go} WALL={crow.go} tick() tick() frame_() eq(shot(),0.0,"silent: an animal under the crosshair")

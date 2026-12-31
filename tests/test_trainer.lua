@@ -393,6 +393,26 @@ local puncher=enemy(-1,-10,true,"em3081_00") S["app.EnemyManager"].m["getActiveE
 local duke=enemy(-1,-10,true,"em4070_00") S["app.EnemyManager"].m["getActiveEnemy()"]=list{duke.conf} HURT={duke.go} set("Target animals",true) set("Aimbot",true) frame_() yaw,pitch=0,0 step() step()
 eq(count("outline_rect"),0,"the Duke is not shown") eq(yaw,0,"nor aimed at") set("Aimbot",false) eq(frame_() or frame_(),false,"nor shot at") set("Target animals",false) yaw,pitch=0,0
 S["app.EnemyManager"].m["getActiveEnemy()"]=list{near.conf,far.conf} HURT={near.go} tick() tick() saved.aim_smooth=smooth end
+do local smooth=saved.aim_smooth saved.aim_smooth=0.0 yaw,pitch=0,0 set("Aimbot",true) -- silent aim, also with the triggerbot
+local oldvt,toptr,toobj=sdk.to_valuetype,sdk.to_ptr,sdk.to_managed_object local mine_=true local shotgun=obj("shotgun",{get_isPlayerEquip=function() return mine_ end})
+sdk.to_ptr=function(v) return v end sdk.to_managed_object=function(v) if v==shotgun then return v end return toobj(v) end
+local function floats(t) return {t=t,read_float=function(s,a) return s.t[a] end,write_float=function(s,a,v) s.t[a]=v end,address=function(s) return s end} end
+sdk.to_valuetype=function(p,t) assert(t=="via.Ray") local c={} for k,v in pairs(p.t) do c[k]=v end return floats(c) end
+local function shot() local r=floats{[0]=0.0,[4]=1.6,[8]=0.0,[16]=0.0,[20]=0.0,[24]=-1.0} local d fire("createBullet",{0,shotgun,r,1},function(a) d=a and a[3].t or r.t return 0 end)
+ eq(r.t[16],0.0,"the game's own ray untouched") return math.floor(d[16]/-d[24]*1000+0.5)/1000 end
+frame_() eq(shot(),0.0,"aimbot leaves the shot alone") yaw,pitch=0,0 extra.AdditionalHorizontalRotation,extra.AdditionalVerticalRotation=0.0,0.0
+set("Silent aim",true) set("Triggerbot",false) HURT=nil frame_() eq(extra.AdditionalHorizontalRotation,0.0,"silent: view stays") eq(shot(),-0.1,"silent: shot goes to the nearest enemy")
+mine_=false eq(shot(),0.0,"silent: only the player's guns") mine_=true
+local parts={} local barrel=obj("barrel",{get_Name="sm70_barrel",get_Components={get_elements=function() return parts end}}) local bt=obj("bt",{get_GameObject=barrel}) bt.m.get_Root=bt barrel.m.get_Transform=bt
+parts[1]={get_type_definition=function() return {is_a=function(_,t) return t=="app.HitController" end} end}
+set("Only enemies in the open",false) HURT,WALL={barrel,near.go},{barrel} frame_() eq(shot(),0.0,"silent: barrel under the crosshair")
+HURT={near.go,barrel} frame_() eq(shot(),-0.1,"silent: enemy in front of it") barrel.m.get_Name="em1240_00" HURT={barrel} frame_() eq(shot(),-0.1,"silent: the dead looked past") barrel.m.get_Name="sm70_barrel"
+local part=table.remove(parts) frame_() eq(shot(),-0.1,"silent: plain scenery ignored") parts[1]=part
+set("Triggerbot",true) eq(frame_() or frame_(),false,"silent trigger: not at objects") HURT=nil WALL={wall} eq(frame_() or frame_(),false,"silent trigger: not at walls")
+WALL=nil eq(frame_() or frame_(),true,"silent trigger: enemy off the crosshair") aiming=false eq(frame_() or frame_(),false,"silent trigger: only while aiming") eq(shot(),0.0,"silent: only while aiming") aiming=true
+local crow=enemy(0,-5,true,"em3000_00") crow.go.m.get_Name="em3000_00" S["app.EnemyManager"].m["getActiveEnemy()"]=list{near.conf,crow.conf} HURT={crow.go} WALL={crow.go} tick() tick() frame_() eq(shot(),0.0,"silent: an animal under the crosshair")
+S["app.EnemyManager"].m["getActiveEnemy()"]=list{near.conf,far.conf} WALL=nil frame_() near.dead=true eq(shot(),0.0,"silent: not at the dead") near.dead=false
+set("Silent aim",false) set("Only enemies in the open",true) set("Aimbot",false) HURT={near.go} yaw,pitch=0,0 saved.aim_smooth=smooth sdk.to_valuetype,sdk.to_ptr,sdk.to_managed_object=oldvt,toptr,toobj tick() tick() frame_() eq(ERR,nil,"no silent aim errors") end
 loaded=false eq(frame_(),false,"not with an empty gun") rifle.m.get_isLoadNumInfinity=true eq(frame_(),true,"unless it never runs out") loaded=true
 PAUSE=true eq(frame_(),false,"not while paused") PAUSE=false eq(frame_(),true,"fires again")
 KEYS={[0x6E]=true} frame() KEYS={} frame() eq(saved.triggerbot,false,"triggerbot hotkey") eq(frame_(),false,"stops when turned off") eq(ERR,nil,"no triggerbot errors")

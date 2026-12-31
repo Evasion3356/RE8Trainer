@@ -123,6 +123,7 @@ local cfg = {
     aim_fov = 15.0,        -- degrees from the crosshair
     aim_smooth = 2.0,      -- 0 snaps
     aim_animals = false,   -- aimbot and triggerbot
+    aim_silent = false,    -- turn the shots, not the view
     triggerbot = false,
     trigger_always = false, -- false: only while aiming a gun
     onslaught_ready = false, -- Mercenaries Chris
@@ -2153,15 +2154,64 @@ end
 local function aim_at(t, from, forward, max_angle)
     if (t.animal and not cfg.aim_animals) or not is_alive(t) then return nil end
     local head, body = target_points(t)
-    local point = cfg.aim_point == 2 and body or head
+    local at_body = cfg.aim_point == 2
+    local point = at_body and body or head
     local yaw, pitch, off = angles_to(from, forward, point)
     if cfg.aim_point == 3 then
         local yaw2, pitch2, off2 = angles_to(from, forward, body)
-        if off2 and (not off or off2 < off) then point, yaw, pitch, off = body, yaw2, pitch2, off2 end
+        if off2 and (not off or off2 < off) then
+            at_body, point, yaw, pitch, off = true, body, yaw2, pitch2, off2
+        end
     end
     if not off or off > max_angle then return nil end
     if cfg.aim_visible and not update_visible(t, from, point) then return nil end
-    return { yaw = yaw, pitch = pitch, off = off }
+    return { yaw = yaw, pitch = pitch, off = off, body = at_body }
+end
+
+-- Silent aim. Its field aim is where a shot fired now goes: { target, body }. False: nowhere, the
+-- crosshair is on something else the player may want to shoot. Nil: no target.
+files.silent = { on_object = false, next_check = 0 }
+
+function files.silent.reacts(go)
+    for _, c in ipairs(go:call("get_Components"):get_elements()) do
+        if c:get_type_definition():is_a("app.HitController") then return true end
+    end
+    return false
+end
+
+-- Whether the crosshair is on something other than a target that can be shot, such as an explosive
+-- barrel, a crate or an animal. Checked ten times a second, like the enemies.
+function files.silent.object_under_crosshair(from, forward)
+    local now = os.clock()
+    if now < files.silent.next_check then return files.silent.on_object end
+    files.silent.next_check = now + 0.1
+    prepare_cast()
+    local to = Vector3f.new(from.x + forward.x * 100.0, from.y + forward.y * 100.0, from.z + forward.z * 100.0)
+    local point, object
+    cast(from, to, damage_filter, function(hit, root, i)
+        local animal = false
+        for _, t in ipairs(targets) do
+            if (hit == t.go or root == t.transform) and is_alive(t) then
+                if cfg.aim_animals or not t.animal then return false end -- the target itself
+                animal = true
+            end
+        end
+        local root_go = root and root:call("get_GameObject")
+        if not animal then
+            -- The dead and the Duke are looked past.
+            for _, go in ipairs({ hit, root_go }) do
+                if (go:call("get_Name") or ""):find("^[eE]m%d%d%d%d") then return nil end
+            end
+            if not files.silent.reacts(hit) and not (root_go and root_go ~= hit and files.silent.reacts(root_go)) then
+                return nil
+            end
+        end
+        point = cast_result:call("getContactPoint", i):get_field("Position")
+        object = { go = hit, transform = root }
+        return true
+    end)
+    files.silent.on_object = object ~= nil and can_see(from, point, object)
+    return files.silent.on_object
 end
 
 -- lateUpdate adds these two fields, in degrees, to the player's own camera input and
@@ -2172,6 +2222,7 @@ local function update_aimbot()
     local now = os.clock()
     local dt = math.min(now - last_aim, 0.1)
     last_aim = now
+    files.silent.aim = nil
     local view_camera = cfg.aimbot and player and player.container:call("get_playerCamera")
     if not view_camera or (not cfg.aim_always and not view_camera:call("get_isGunAim"))
         or try_call(player.status, "get_isEventActionActive") then
@@ -2181,8 +2232,9 @@ local function update_aimbot()
     local from, forward = camera_pose()
     if not from then return end
 
-    -- Stay on the current enemy until it dies, hides or leaves the area.
-    local aim = aim_target and aim_at(aim_target, from, forward, cfg.aim_fov * 1.25)
+    -- Stay on the current enemy until it dies, hides or leaves the area. With silent aim the
+    -- player chooses, so it is always the one nearest to the crosshair.
+    local aim = aim_target and not cfg.aim_silent and aim_at(aim_target, from, forward, cfg.aim_fov * 1.25)
     if not aim then
         aim_target = nil
         for _, t in ipairs(targets) do
@@ -2191,6 +2243,14 @@ local function update_aimbot()
         end
     end
     if not aim then return end
+    if cfg.aim_silent then
+        if files.silent.object_under_crosshair(from, forward) then
+            aim_target, files.silent.aim = nil, false
+            return
+        end
+        files.silent.aim = { target = aim_target, body = aim.body }
+        return
+    end
     local share = cfg.aim_smooth <= 0 and 1.0 or 1.0 - math.exp(-dt * 30.0 / cfg.aim_smooth)
     view_camera:set_field("AdditionalHorizontalRotation", aim.yaw * share)
     view_camera:set_field("AdditionalVerticalRotation", -aim.pitch * share)
@@ -2215,6 +2275,19 @@ local function enemy_under_crosshair()
     return target and can_see(from, point, target) and target or nil
 end
 
+-- Whether a shot fired now would hit an enemy. Silent aim may have a target behind a wall, when
+-- "Only enemies in the open" is off: that one is not worth the ammo.
+function files.silent.would_hit()
+    local aim = files.silent.aim
+    if aim == false then return false end
+    if aim and is_alive(aim.target) then
+        local from = camera_pose()
+        local head, body = target_points(aim.target)
+        if from and update_visible(aim.target, from, aim.body and body or head) then return true end
+    end
+    return enemy_under_crosshair() ~= nil
+end
+
 -- Decides whether the fire button counts as pressed this frame; the isRequested hook does
 -- the pressing. Automatic guns are held. Others must see the button released between shots.
 local function update_triggerbot()
@@ -2234,7 +2307,7 @@ local function update_triggerbot()
     if shootable == false and not try_call(gun, "get_isLoadNumInfinity") then return end
     -- Not a gun: without aiming, the fire button would swing the knife or throw something.
     if shootable == nil and not aiming then return end
-    if not enemy_under_crosshair() then return end
+    if not files.silent.would_hit() then return end
 
     if not fire_ids then
         fire_ids = {
@@ -3015,9 +3088,32 @@ local function targeting(what, fn)
     log.error("[re8_trainer] " .. last_error)
     if failures[what] >= 10 or tostring(err):find("(...)", 1, true) then
         targeting_stopped, targets, aim_target, esp_view, trigger = true, {}, nil, nil, nil
+        files.silent.aim = nil
         log.error("[re8_trainer] ESP, aimbot and triggerbot stopped")
     end
 end
+
+-- The shot keeps its start and gets another direction. The game passes the ray by address, so it is
+-- given the address of a changed copy.
+hook("app.WeaponGunCore", "createBullet", function(args)
+    local aim = files.silent.aim
+    if not aim then return end
+    targeting("silent aim", function()
+        local gun = sdk.to_managed_object(args[2])
+        if not gun or not gun:call("get_isPlayerEquip") or not is_alive(aim.target) then return end
+        local head, body = target_points(aim.target)
+        local to = aim.body and body or head
+        local ray = sdk.to_valuetype(args[3], "via.Ray") -- from at 0, dir at 0x10
+        local x, y, z = to.x - ray:read_float(0), to.y - ray:read_float(4), to.z - ray:read_float(8)
+        local length = math.sqrt(x * x + y * y + z * z)
+        if length < 0.01 then return end
+        ray:write_float(0x10, x / length)
+        ray:write_float(0x14, y / length)
+        ray:write_float(0x18, z / length)
+        thread.get_hook_storage().ray = ray -- the game reads it after this hook
+        args[3] = sdk.to_ptr(ray:address())
+    end)
+end, function(ret) return ret end)
 
 -- Taken after the animations, so the boxes sit on this frame's pose.
 re.on_application_entry("BeginRendering", function() targeting("esp", update_esp) end)
@@ -3642,6 +3738,7 @@ local function page_targeting()
     end)
     ui.card("Aimbot", function()
         ui.toggle("Aimbot", "aimbot", "Turns the view to an enemy near the crosshair while you aim a gun.")
+        ui.toggle("Silent aim", "aim_silent", "Your view stays free. Shots go to the enemy nearest to the crosshair, unless you aim at something else that can be shot, such as an explosive barrel.")
         ui.toggle("Also when not aiming", "aim_always")
         ui.toggle("Only enemies in the open", "aim_visible")
         ui.toggle("Show the aimbot area", "aim_circle")
@@ -3650,10 +3747,10 @@ local function page_targeting()
         local changed, v = imgui.combo("##aim_point", cfg.aim_point, AIM_POINTS)
         if changed then cfg.aim_point = v save_cfg() end
         ui.slider("Area", "aim_fov", 1.0, 60.0, "%.0f degrees")
-        ui.slider("Smoothing", "aim_smooth", 0.0, 10.0, "%.1f")
+        if not cfg.aim_silent then ui.slider("Smoothing", "aim_smooth", 0.0, 10.0, "%.1f") end
     end)
     ui.card("Triggerbot", function()
-        ui.toggle("Triggerbot", "triggerbot", "Fires when an enemy is under the crosshair while you aim a gun.")
+        ui.toggle("Triggerbot", "triggerbot", "Fires when an enemy is under the crosshair while you aim a gun. With silent aim: as soon as a visible enemy is in its area.")
         ui.toggle("Fire when not aiming", "trigger_always", "Also fires from the hip, with a gun in hand.")
     end)
     ui.card("Aimbot and triggerbot targets", function()

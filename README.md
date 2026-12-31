@@ -21,7 +21,7 @@ Settings are saved in `reframework/data/re8_trainer.json`.
 | Player | God mode, ignore hits, heal, save/load position, move speed, game speed, the Duke's permanent boosts and extra inventory space, play the story as another character |
 | Combat | No reload, unlimited items and reserve ammo, no recoil, no spread, one-hit kills, damage multiplier, fire rate, freeze enemies, choice of crosshair with its look, size and color, or a custom one |
 | Abilities | The Mercenaries' abilities in the story, such as Blade Master, Magic Magazine or Gruesome Gourmet |
-| ESP and aimbot | Boxes, names, distance, health and lines for enemies, colored by whether they are in the open. Aimbot with aim point, area, smoothing and a line-of-sight check. Triggerbot that fires when an enemy is under the crosshair |
+| ESP and aimbot | Boxes, names, distance, health and lines for enemies, colored by whether they are in the open. Aimbot with aim point, area, smoothing and a line-of-sight check, and silent aim that turns your shots but not your view. Triggerbot that fires when an enemy is under the crosshair |
 | Weapons | Add weapons, change upgrades, add or remove attachments |
 | Items | Add items, edit stacks, discard items, craft without materials, add all crafting recipes |
 | Money and shop | Add Lei and CP, open the save menu and the Duke's shop anywhere, unlock everything the Extra Content Shop sells for CP |
@@ -62,6 +62,7 @@ Lady Dimitrescu slashes with the mouse buttons and throws her vanity with **R**.
 - Loading a position from another area can drop you out of the world.
 - God mode does not stop scripted deaths, and unlimited items does not cover key items.
 - The aimbot works while you aim a gun, unless you turn on "Also when not aiming".
+- With silent aim, a shot at an explosive barrel, crate or animal goes where you aim. Walls still stop shots. Together with the triggerbot, it fires as soon as you aim with a visible enemy in the area.
 - The triggerbot fires while you aim a gun, unless you turn on "Fire when not aiming". It uses real ammo, and fires explosives even at close range.
 - The aimbot and triggerbot leave crows, pigs and other animals alone, unless you turn on "Target animals".
 - One-hit kills and the damage multiplier apply to all damage enemies take, not only yours.

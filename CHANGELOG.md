@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0 — 2026-12-31
+
+- Silent aim, a switch under Aimbot: your view stays free, and shots go to the enemy nearest to the crosshair. Aim at something else that can be shot, such as an explosive barrel, a crate or an animal, and the shot goes there. With the triggerbot on too, it fires as soon as a visible enemy is in the area.
+
 ## 1.2.0 — 2026-12-30
 
 - Crosshair: use one of 10 of the game's own crosshairs for every weapon, on the Combat page. It can always show its aiming or not aiming look, and stay at a fixed size.

@@ -19,7 +19,7 @@ Settings are saved in `reframework/data/re8_trainer.json`.
 | Page | Options |
 |---|---|
 | Player | God mode, ignore hits, heal, save/load position, move speed, game speed, the Duke's permanent boosts and extra inventory space, play the story as another character |
-| Combat | No reload, unlimited items and reserve ammo, no recoil, no spread, one-hit kills, damage multiplier, fire rate, freeze enemies, choice of crosshair with its look, size and color |
+| Combat | No reload, unlimited items and reserve ammo, no recoil, no spread, one-hit kills, damage multiplier, fire rate, freeze enemies, choice of crosshair with its look, size and color, or a custom one |
 | Abilities | The Mercenaries' abilities in the story, such as Blade Master, Magic Magazine or Gruesome Gourmet |
 | ESP and aimbot | Boxes, names, distance, health and lines for enemies, colored by whether they are in the open. Aimbot with aim point, area, smoothing and a line-of-sight check. Triggerbot that fires when an enemy is under the crosshair |
 | Weapons | Add weapons, change upgrades, add or remove attachments |
@@ -58,6 +58,7 @@ Lady Dimitrescu slashes with the mouse buttons and throws her vanity with **R**.
 - Save from the menu only in calm moments, not in boss fights or scripted scenes: the save may load you back into a bad spot.
 - Mercenaries scores are saved as records and may be sent to RE NET. Leave its options off if you want real records.
 - One-hit kills can break boss fights that expect to go through phases.
+- The crosshair's rave mode flashes very fast. Leave it off if you are sensitive to flashing lights.
 - Loading a position from another area can drop you out of the world.
 - God mode does not stop scripted deaths, and unlimited items does not cover key items.
 - The aimbot works while you aim a gun, unless you turn on "Also when not aiming".

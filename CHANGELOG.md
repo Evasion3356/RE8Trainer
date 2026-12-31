@@ -1,11 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — 2026-12-30
 
 - Crosshair: use one of 10 of the game's own crosshairs for every weapon, on the Combat page. It can always show its aiming or not aiming look, and stay at a fixed size.
 - Custom crosshair: drawn by the trainer, with its own line width and height, thickness, gap, dot, circle and outline. The game's crosshairs can be stretched in width and height.
 - Crosshair color: any color instead of the game's four, and a rave mode.
-- No spread no longer changes the crosshair. Use the new fixed size at 0 for that.
+- No spread no longer changes the crosshair. For that, pick "Always aiming" and a fixed size of 0.
 - Fixed ESP and the aimbot circle disappearing while looking through a rifle scope, when hit, and during other moves that limit the view, such as crouching and quick turns.
 - ESP is now also hidden during full screen movies.
 

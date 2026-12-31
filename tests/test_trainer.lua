@@ -168,7 +168,7 @@ set("No spread",false)
 -- Crosshair: the shared weapon spec only holds the picked type while the crosshair is set up.
 do local R={ReticleTypeHash=3963529169} local sp=obj("isp",{get_weapon=obj("wsp",{},R)}) local C={WeaponID=5}
  local during local function setup() return fire("setupTypePanel",{0,0,sp.addr},function() during=R.ReticleTypeHash return 0 end) end
- local combo=imgui.combo local function pick(i) imgui.combo=function(l,v,t) if l=="##Crosshair" then eq(#t,11,"default and 10 crosshairs") return true,i end return combo(l,v,t) end ui() imgui.combo=combo end
+ local combo=imgui.combo local function pick(i) imgui.combo=function(l,v,t) if l=="##Crosshair" then eq(#t,12,"default, 10 crosshairs and custom") return true,i end return combo(l,v,t) end ui() imgui.combo=combo end
  local asked,open=nil,true local order=obj("ro",{setWeaponID=function(id) asked=id end})
  cont.m.get_playerReticleController=obj("rc",{reticleHandleOrder=function() return open and order or nil end},C)
  setup() eq(during,3963529169,"crosshair unchanged by default") tick() eq(C.WeaponID,5,"crosshair not reopened by default")
@@ -206,6 +206,27 @@ do local R={ReticleTypeHash=3963529169} local sp=obj("isp",{get_weapon=obj("wsp"
  set("Custom color",false) set("Rave mode",true) tick() local one=color tick() eq(one~=color,true,"rave changes every frame") eq(option(),"DEFAULT","rave tints from white too")
  R.ReticleTypeHash=4204964231 setup() tick() eq(color,"1.0,1.0,1.0,1.0","mine sign keeps its color") R.ReticleTypeHash=3963529169 setup()
  C.WeaponID=5 set("Rave mode",false) tick() eq(color,"1.0,1.0,1.0,1.0","color back to normal") eq(option(),7,"and the game's option") eq(C.WeaponID,0,"game's color shown again")
+ -- Width and height
+ local high panel.m.set_Scale=function(v) size,high=v.x,v.y end
+ local function drag(key,n) imgui.slider_float=function(l,v,...) if l=="##"..key then return true,n end return slider(l,v,...) end ui() imgui.slider_float=slider end
+ drag("crosshair_width",2.0) tick() eq(size,2.0,"stretched sideways") eq(high,1.0,"but not upwards") drag("crosshair_width",1.0) tick() eq(size,1.0,"width back to normal")
+ -- Custom, drawn by the trainer
+ local shown={} local old=draw draw=setmetatable({},{__index=function(_,n) return function(...) shown[#shown+1]={n,...} end end})
+ local function drawn(n) shown={} frame() local k=0 for _,s in ipairs(shown) do if s[1]==n then k=k+1 end end return k end
+ local on,limited=true,false order.m.get_driver.m.get_status=obj("status",{get_isEnabled=function() return on end,get_isRestrainDraw=function() return limited end})
+ C.ReticleState="Hold" ui() eq(drawn("filled_rect"),0,"nothing drawn for the game's own")
+ pick(12) ret:call("setHolding",77) tick() eq(color,"1.0,1.0,1.0,0.0","game's crosshair hidden") ui() eq(drawn("filled_rect"),8,"four lines with outlines")
+ eq(shown[5][1]=="filled_rect" and shown[5][2]==960-6-12 and shown[5][4]==12 and shown[5][5]==2,true,"line next to the gap") eq(shown[5][6],0xFFFFFFFF,"white by default")
+ ret:call("setRoughHolding",77) tick() drawn("x") eq(shown[5][2],960-6-12-14,"wider when not aiming") ret:call("setHolding",77) tick()
+ set("No top line",true) eq(drawn("filled_rect"),6,"top line left out") set("No top line",false)
+ drag("crosshair_dot",4.0) eq(drawn("filled_circle"),2,"dot") drag("crosshair_dot",0.0) eq(drawn("filled_circle"),0,"no dot")
+ drag("crosshair_circle",20.0) eq(drawn("outline_circle")>0,true,"circle") drag("crosshair_circle",0.0)
+ set("Custom color",true) drawn("x") eq(shown[5][6],0xFFBF4080,"custom color drawn") set("Custom color",false)
+ for _,why in ipairs{"Hide","NoHold"} do C.ReticleState=why tick() eq(drawn("filled_rect"),0,"not drawn in state "..why) end C.ReticleState="Hold"
+ on=false tick() eq(drawn("filled_rect"),0,"not drawn when the game hides it") on=true limited=true tick() eq(drawn("filled_rect"),0,"nor in menus") limited=false
+ R.ReticleTypeHash=2438217788 setup() tick() eq(drawn("filled_rect"),0,"charge ring kept") eq(color,"1.0,1.0,1.0,1.0","and shown") R.ReticleTypeHash=3963529169 setup()
+ on=false tick() NAV="Combat##nav" frame() NAV=nil eq(drawn("filled_rect"),8,"preview while editing") on=true
+ pick(1) tick() eq(color,"1.0,1.0,1.0,1.0","game's crosshair back") eq(drawn("filled_rect"),0,"custom gone") draw=old
  eq(ERR,nil,"no crosshair errors") open=false end
 gun.m.get_isPlayerEquip=false set("No reload",true) eq(fire("get_isLoadNumInfinity",{0,gun.addr},r(0)),0,"other people's guns not infinite")
 gun.m.get_isPlayerEquip=true eq(fire("get_isLoadNumInfinity",{0,gun.addr},r(0)),1,"player's gun infinite")

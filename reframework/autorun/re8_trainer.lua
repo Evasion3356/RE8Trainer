@@ -78,6 +78,19 @@ local cfg = {
     crosshair_look = 1,    -- index into files.crosshair.looks
     crosshair_fixed = false, -- always crosshair_size wide
     crosshair_size = 0.0,  -- 0: as when aiming, 1: the widest
+    crosshair_width = 1.0, -- stretch the game's crosshairs
+    crosshair_height = 1.0,
+    -- The custom crosshair, in pixels on a screen 1080 high.
+    crosshair_length_x = 12.0,
+    crosshair_length_y = 12.0,
+    crosshair_thickness = 2.0,
+    crosshair_gap = 6.0,
+    crosshair_dot = 0.0,
+    crosshair_circle = 0.0, -- radius
+    crosshair_outline = 1.0,
+    crosshair_spread = 14.0, -- added to the gap when not aiming
+    crosshair_kick = 8.0,    -- and for a moment after a shot
+    crosshair_no_top = false,
     crosshair_color = false, -- use the three below, 0 to 1
     crosshair_r = 0.0,
     crosshair_g = 1.0,
@@ -1036,6 +1049,7 @@ files.crosshair = {
         "Thick ring with lines, ring when aiming",
         "Double ring",
         "Thick ring with lines, double when aiming",
+        "Custom",
     },
     hashes = { -- Type0 to Type9
         1858937131, 3128450696, 3963529169, 2384002380, 1783881791, 2806242467,
@@ -1056,6 +1070,17 @@ files.crosshair = {
 for i, hash in ipairs(files.crosshair.hashes) do
     files.crosshair.known[hash] = true
     files.crosshair.ratio[hash] = files.crosshair.ratios[i]
+end
+
+-- The custom crosshair is drawn by the trainer. Type7 to Type9 stay, as they show a charge, and so
+-- do Type11 and the mine sign.
+function files.crosshair.is_custom() return cfg.crosshair == #files.crosshair.labels end
+
+function files.crosshair.is_replaced()
+    local c = files.crosshair
+    if not c.is_custom() then return false end
+    for i = 1, 7 do if c.hashes[i] == c.type then return true end end
+    return false
 end
 
 for _, name in ipairs({ "GUIReticle", "GUIRogueReticle" }) do
@@ -1080,6 +1105,7 @@ end
 -- size also leaves out the kick when firing.
 function files.crosshair.state(name)
     local c = files.crosshair
+    if name == "setFiring" then c.fired = os.clock() end
     if not c.type then return name end
     local look = c.states[cfg.crosshair_look]
     if name ~= "setFiring" then
@@ -1116,12 +1142,12 @@ function files.crosshair.wanted_color()
 end
 
 -- The panel around all types: the game's animations for aiming and firing are on those inside.
-function files.crosshair.style(order, scale, r, g, b)
+function files.crosshair.style(order, width, height, r, g, b, alpha)
     local driver = order and order:call("get_driver")
     local panel = driver and driver:call("get_typeMainPanel")
     if not panel then return end
-    panel:call("set_Scale", Vector3f.new(scale, scale, 1.0))
-    panel:call("set_ColorScale", Vector4f.new(r, g, b, 1.0))
+    panel:call("set_Scale", Vector3f.new(width, height, 1.0))
+    panel:call("set_ColorScale", Vector4f.new(r, g, b, alpha))
 end
 
 -- The color from the game's options is an animation: RED, GREEN, BLUE, or DEFAULT for white. Ours
@@ -1140,7 +1166,9 @@ function files.crosshair.update()
     local c = files.crosshair
     local settings = cfg.crosshair .. " " .. cfg.crosshair_look .. " " .. tostring(cfg.crosshair_fixed)
         .. " " .. tostring(c.colored())
-    c.styled = c.styled or cfg.crosshair_fixed or c.colored() -- once on, keep going to set it back
+    -- Once on, keep going to set it back.
+    c.styled = c.styled or cfg.crosshair_fixed or c.colored() or c.is_custom()
+        or cfg.crosshair_width ~= 1.0 or cfg.crosshair_height ~= 1.0
     if not player or (c.applied == settings and not c.styled) then return end
     local controller = player.container:call("get_playerReticleController")
     if not controller then return end
@@ -1156,7 +1184,10 @@ function files.crosshair.update()
         local now = os.clock()
         c.scale = c.scale + (c.wanted_scale() - c.scale) * math.min(1.0, (now - (c.time or 0)) * 15.0)
         c.time = now
-        c.style(order, c.scale, c.wanted_color())
+        local width, height = 1.0, 1.0
+        if c.type and not c.is_custom() then width, height = cfg.crosshair_width, cfg.crosshair_height end
+        local r, g, b = c.wanted_color()
+        c.style(order, c.scale * width, c.scale * height, r, g, b, c.is_replaced() and 0.0 or 1.0)
     end
 end
 
@@ -2908,6 +2939,70 @@ local function draw_esp()
     end
 end
 
+-- Whether the game would show its own crosshair now.
+function files.crosshair.is_showing()
+    if not player or not files.crosshair.is_replaced() then return false end
+    local controller = player.container:call("get_playerReticleController")
+    local order = controller and controller:call("reticleHandleOrder")
+    local driver = order and order:call("get_driver")
+    local status = driver and driver:call("get_status")
+    if not status or not status:call("get_isEnabled") or status:call("get_isRestrainDraw") then return false end
+    local state, states = controller:get_field("ReticleState"), "app.PlayerReticleController.ReticleDisplayState"
+    if state == static_value(states, "Hide") or state == static_value(states, "NoHold") then return false end
+    return not controller:call("isRestrain") and not in_cutscene()
+end
+
+-- The gap follows aiming and firing like the game's crosshairs do.
+function files.crosshair.update_custom()
+    local c, now = files.crosshair, os.clock()
+    c.showing = false -- also when the next line fails
+    c.showing = c.is_showing()
+    local wanted = c.steady == "setRoughHolding" and cfg.crosshair_spread or 0.0
+    c.spread = (c.spread or 0.0) + (wanted - (c.spread or 0.0)) * math.min(1.0, (now - (c.spread_time or 0)) * 15.0)
+    c.spread_time = now
+    c.kick = cfg.crosshair_kick * math.max(0.0, 1.0 - (now - (c.fired or -1.0)) / 0.15)
+end
+
+function files.crosshair.draw_custom()
+    local c, screen = files.crosshair, imgui.get_display_size()
+    local x, y, scale = screen.x * 0.5, screen.y * 0.5, screen.y / 1080.0
+    local r, g, b = 1.0, 1.0, 1.0
+    if cfg.crosshair_rave then r, g, b = math.random(), math.random(), math.random()
+    elseif cfg.crosshair_color then r, g, b = cfg.crosshair_r, cfg.crosshair_g, cfg.crosshair_b end
+    local function byte(v) return math.floor(math.max(0.0, math.min(1.0, v)) * 255.0 + 0.5) end
+    local color = 0xFF000000 | byte(b) << 16 | byte(g) << 8 | byte(r)
+    local thick = math.max(1.0, cfg.crosshair_thickness * scale)
+    local gap = (cfg.crosshair_gap + (c.spread or 0.0) + (c.kick or 0.0)) * scale
+    local across, down = cfg.crosshair_length_x * scale, cfg.crosshair_length_y * scale
+    local lines = {}
+    if across > 0 then
+        lines[1] = { x - gap - across, y - thick * 0.5, across, thick }
+        lines[2] = { x + gap, y - thick * 0.5, across, thick }
+    end
+    if down > 0 then
+        lines[#lines + 1] = { x - thick * 0.5, y + gap, thick, down }
+        if not cfg.crosshair_no_top then lines[#lines + 1] = { x - thick * 0.5, y - gap - down, thick, down } end
+    end
+    local dot, circle = cfg.crosshair_dot * scale * 0.5, cfg.crosshair_circle * scale
+    -- The outline is the same shape, larger and black, below everything else.
+    local function shapes(edge, shade)
+        if circle > 0 then
+            -- There is no thickness for circles, so this is several, half a pixel apart.
+            for i = 0, math.ceil((thick + 2 * edge) * 2) do
+                local radius = circle + (c.spread or 0.0) * scale - thick * 0.5 - edge + i * 0.5
+                if radius > 0 then draw.outline_circle(x, y, radius, shade, 64) end
+            end
+        end
+        for _, l in ipairs(lines) do
+            draw.filled_rect(l[1] - edge, l[2] - edge, l[3] + 2 * edge, l[4] + 2 * edge, shade)
+        end
+        if dot > 0 then draw.filled_circle(x, y, dot + edge, shade, 32) end
+    end
+    local outline = cfg.crosshair_outline * scale
+    if outline > 0 then shapes(outline, 0xFF000000) end
+    shapes(0.0, color)
+end
+
 -- An error that is not a Lua error was raised inside the engine, which may be left in a bad
 -- state. Repeating it every frame can crash the game, so stop at the first one.
 local targeting_stopped, failures = false, {}
@@ -2972,6 +3067,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
     targeting("triggerbot", update_triggerbot)
     guarded("buttons", update_buttons)
     guarded("crosshair", files.crosshair.update)
+    guarded("custom crosshair", files.crosshair.update_custom)
     guarded("rooms", files.update_rooms)
     guarded("weapons", files.update_kit)
     guarded("size", files.size.update)
@@ -3008,7 +3104,7 @@ re.on_script_reset(function()
     if files.crosshair.styled and player then
         pcall(function()
             local order = player.container:call("get_playerReticleController"):call("reticleHandleOrder")
-            files.crosshair.style(order, 1.0, 1.0, 1.0, 1.0)
+            files.crosshair.style(order, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
         end)
     end
     if speed_applied and player then try_call(player.order, "setMoveSpeedRate", 1.0) end
@@ -3451,10 +3547,27 @@ local function page_combat()
         local changed, v = ui.combo("Crosshair", cfg.crosshair, files.crosshair.labels)
         if changed then cfg.crosshair = v save_cfg() end
         ui.choice("crosshair_look", files.crosshair.looks)
-        ui.toggle("Fixed size", "crosshair_fixed", "The crosshair stays this wide, also when moving or firing.")
-        if cfg.crosshair_fixed then ui.slider("Size", "crosshair_size", 0.0, 1.0, "%.2f") end
-        ui.note("The game's own crosshairs. Some are made for one kind of weapon and may look wrong or "
-            .. "stay empty on others.")
+        if files.crosshair.is_custom() then
+            ui.slider("Line width", "crosshair_length_x", 0.0, 100.0, "%.0f")
+            ui.slider("Line height", "crosshair_length_y", 0.0, 100.0, "%.0f")
+            ui.slider("Thickness", "crosshair_thickness", 1.0, 20.0, "%.1f")
+            ui.slider("Gap", "crosshair_gap", 0.0, 100.0, "%.0f")
+            ui.slider("Dot", "crosshair_dot", 0.0, 30.0, "%.1f")
+            ui.slider("Circle", "crosshair_circle", 0.0, 150.0, "%.0f")
+            ui.slider("Outline", "crosshair_outline", 0.0, 5.0, "%.1f")
+            ui.slider("Wider unaimed", "crosshair_spread", 0.0, 100.0, "%.0f")
+            ui.slider("Kick when firing", "crosshair_kick", 0.0, 50.0, "%.0f")
+            ui.toggle("No top line", "crosshair_no_top")
+            ui.note("Shown in the middle of the screen while this page is open. 0 leaves a part out. Weapons "
+                .. "whose crosshair shows a charge keep it.")
+        else
+            ui.toggle("Fixed size", "crosshair_fixed", "The crosshair stays this wide, also when moving or firing.")
+            if cfg.crosshair_fixed then ui.slider("Size", "crosshair_size", 0.0, 1.0, "%.2f") end
+            ui.multiplier("Width", "crosshair_width", 0.25, 4.0)
+            ui.multiplier("Height", "crosshair_height", 0.25, 4.0)
+            ui.note("The game's own crosshairs. Some are made for one kind of weapon and may look wrong or "
+                .. "stay empty on others. Pick Custom for thickness and more.")
+        end
         ui.toggle("Custom color", "crosshair_color", "Replaces the crosshair color from the game's options.")
         if cfg.crosshair_color then
             ui.label("Color", ui.px(140))
@@ -3906,6 +4019,13 @@ re.on_frame(function()
             ui.scope(imgui.end_window, draw_window)
         end)
     end)
+end)
+
+re.on_frame(function()
+    local editing = cfg.show_window and reframework:is_drawing_ui() and ui.page == "Combat"
+    if files.crosshair.is_custom() and (files.crosshair.showing or editing) then
+        guarded("crosshair drawing", files.crosshair.draw_custom)
+    end
 end)
 
 re.on_draw_ui(function()

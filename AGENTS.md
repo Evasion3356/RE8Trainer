@@ -42,6 +42,17 @@ After a game update, dump again and run the tests with `--sdk`. Method names tha
 - **UI:** the window is drawn from `re.on_frame` while REFramework's menu is open. Close everything opened in imgui through `ui.scope`, also after an error. The bindings have no names for colour slots: use only numbers below 33, which are the same in imgui 1.90.1 (stable) and 1.92.0. The stable release lacks `get_window_draw_list` and `push_font_size`, so every drawn widget needs the plain fallback. The tests run on the plain one, with a short pass over the drawn one.
 - Undo engine state (time scales, move speed) in `on_script_reset`.
 
+## Translations
+
+- Texts are English in the script and looked up by that text in `re8_trainer/lang/<code>.lua`, which are all loaded at the start: older REFramework finds them only then. The
+  `ui.*` widgets look up by themselves. Texts with values need `tr("Clip: %d / %d", a, b)`, whole sentences only. A plain imgui widget needs `lang.label(...)`.
+- After adding or changing a text, change it in every language file. The tests list missing and outdated ones, wrong placeholders and characters without a glyph;
+  `--unseen` lists translations the tests never show. Names of things are the game's own words (from its message files), so look new ones up there.
+- Arabic and Thai have their own fonts in `reframework/fonts`, as REFramework's has neither. The Arabic one is the same as in RE4Trainer; the Thai one is made by
+  `tools/make_fonts.py`, with extra glyphs for the places of the marks, which `lang.visual_thai` picks. Thai has no spaces: U+200B in its texts marks where a line may end.
+- The tests use zh_tw as an empty language that notes what is looked up, so there the labels are English.
+- Nothing of this is seen in the game yet (2027-01-01): only the tests, and drawings of all pages with the real fonts. No speaker has read the texts.
+
 ## Verified in the game's code
 
 - **Upgrades** (`InstanceWork.makeCustomParameter`): `CustomParameterWorks[i]` pairs with `CustomCostUnits[i]`. Index 0 is power, 1 burst speed (rate of fire), 2 charge speed (reload), 3 magazine size. Level 0 is stock, level N uses unit N-1, so the maximum is the number of units. `ItemCore.makeCustomParameter` applies a change.

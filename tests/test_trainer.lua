@@ -49,6 +49,7 @@ gun=obj("gun",{get_isPlayerEquip=true,get_work=work})
 sdk={PreHookResult={SKIP_ORIGINAL="skip"},get_managed_singleton=function(n) return S[n] end,typeof=function(n) return n end,to_ptr=function(x) return x end,to_int64=function(x) return x end,
  to_float=function(x) return x end,float_to_ptr=function(x) return x end,to_managed_object=function(a) return ptr[a] end,
  find_type_definition=function(t) return {get_field=function(_,f) return {get_data=function() return f end} end,get_method=function(_,m) return {t=t,m=m,call=function(_,_,a2)
+  if m=="get_MessageLanguage" then return LANGUAGE end
   if t=="app.GlobalService" then PAUSE=m=="requestPause" assert(a2=="InGamePartialNoMenu") return end if t=="app.PauseProxy" then return PAUSE==true end if t=="via.gui.message" then return a2 end return scene end} end,
   get_fields=function() local t={} for n,id in pairs{ri9999=1,ri3085=20,ri3037=21,ri3034=22} do t[#t+1]={get_name=function() return n end,is_static=function() return true end,get_data=function() return id end} end return t end} end,
  hook=function(m,a,b) hooks[m.m]={a,b} if m.m=="shoot" then SHOOTS=(SHOOTS or 0)+1 end end}
@@ -63,9 +64,13 @@ re=setmetatable({},{__index=function(_,n) return function(a,b) local f,old=b or 
 -- NAV is the page to open; the window is huge, so no text is wrapped.
 local function xy(x,y) return function() return {x=x,y=y} end end
 Vector2f={new=function(x,y) return {x=x,y=y} end}
-imgui=setmetatable({ImGuiStyleVar={Alpha=0,FramePadding=11},get_window_draw_list=false,push_font_size=false,get_window_size=xy(100000,1000),get_window_pos=xy(0,0),get_cursor_pos=xy(0,0),get_cursor_screen_pos=xy(0,0),
+imgui=setmetatable({ImGuiStyleVar={Alpha=0,FramePadding=11},get_window_draw_list=false,push_font_size=function() end,pop_font_size=function() end,item_size=function() end,get_window_size=xy(100000,1000),get_window_pos=xy(0,0),get_cursor_pos=xy(0,0),get_cursor_screen_pos=xy(0,0),
  get_display_size=xy(1920,1080),get_scroll_max_y=function() return 0 end,calc_text_size=function(s) return {x=#s*8,y=16} end,text_colored=function(s) imgui.text(s) end,tree_node=function() return true end,button=function(l) return l==NAV or CLICK[l] end,checkbox=function(l,v) assert(type(v)=="boolean",l) if CHECK[l]~=nil then return true,CHECK[l] end return false,v end,
  slider_float=function(l,v) return false,v end,slider_int=function(l,v) return false,v end,combo=function(l,v,t) if l=="##Weapon" then LABELS=t if PICK then return true,PICK end end return false,v end,drag_int=function(l,v) return false,v end,text=function(s) assert(type(s)=="string") end},{__index=function() return function() end end})
+-- A language without texts, which notes what is looked up: run_tests.py compares that with the translations.
+SEEN, LANGUAGE = {}, 12
+package.loaded["re8_trainer.lang.zh_tw"] = setmetatable({}, { __index = function(_, text) SEEN[text] = true end })
+package.path=SCRIPT:gsub("[^/]+$","").."?.lua;"..package.path
 dofile(SCRIPT)
 local T=0; os.clock=function() T=T+1 return T end
 tick=function() cbs.on_pre_application_entry() end; frame=function() cbs.on_frame() end
@@ -140,7 +145,7 @@ local param,labels={[0]=440,300},{} local text=imgui.text imgui.text=function(t)
 specs2.findCustomSpec=function(i) eq(i,118356972,"asked for the hammer") return obj("cs",{get_customCostUnits=list{units(5),units(3)},get_baseSpec_0=240,get_baseSpec_1=150}) end
 gitem.m.set_parameter_0=function(v) param[0]=v end gitem.m.set_parameter_1=function(v) param[1]=v end gwork.m.get_itemID=118356972
 gitem.m.makeCustomParameter=function() if LV[1]>0 then param[0]=240+40*LV[1] end if LV[2]>0 then param[1]=100+100*LV[2] end end
-tick() ui() tick() ui() eq(labels["Electric charge rate"],true,"named as in the game") eq(labels["Rate of fire"],nil,"not like a gun")
+tick() ui() tick() ui() for k in pairs(labels) do labels[k]=nil end NAV="Mercenaries##nav" frame() for k in pairs(labels) do labels[k]=nil end frame() NAV=nil eq(labels["Electric charge rate"],true,"named as in the game") eq(labels["Rate of fire"],nil,"not like a gun")
 do local seen,node,page={},imgui.tree_node,nil imgui.tree_node=function(l) seen[l]=(seen[l] or 0)+1 return node(l) end ui() imgui.tree_node=node eq(seen["LEMI##gun1"],1,"on one page only") end
 click("Max all##gun1") eq(lv(),"5,3,2,0","all levels") eq(param[0],440,"power applied") tick() ui()
 click("-##gun1_0") eq(param[0],400,"one less") eq(param[1],400,"the other kept") tick() ui() click("Stock##gun1") eq(lv(),"0,0,2,0","stock") eq(param[0],240,"power reset") eq(param[1],150,"and charge rate")
@@ -299,15 +304,15 @@ local add,total,find,room=im.createAndAddItem,inv.m.getTotalStackSize,specs.find
 inv.m.getTotalStackSize=function() return have end
 specs.findItemSpec=obj("spec",{get_basic=obj("basic",{get_maxStackSize=4})})
 im.createAndAddItem=function(id,n) sizes[#sizes+1]=n have=math.min(have+n,room) end
-READY=false click("Add item") eq(#sizes,0,"item waits for its prefab") READY=true tick()
+READY=false click("Add to inventory") eq(#sizes,0,"item waits for its prefab") READY=true tick()
 eq(table.concat(sizes,","),"4,4,2","item added in full stacks") eq(have,10,"whole amount added")
-room=15 click("Add item") eq(have,15,"stops when the inventory is full")
-specs.findPrefab=function() end sizes={} click("Add item") eq(#sizes,0,"item missing in this mode not added")
+room=15 click("Add to inventory") eq(have,15,"stops when the inventory is full")
+specs.findPrefab=function() end sizes={} click("Add to inventory") eq(#sizes,0,"item missing in this mode not added")
 specs.findPrefab=find sizes={} have=0 local w={} local mk=sdk.create_instance
 sdk.create_instance=function(t) local o=obj("w",{set_itemID=function(v) w.id=v end,set_stackSize=function(v) w.n=v end,set_isHidden=function(v) w.hidden=v end}) o.add_ref=function() return o end return o end
 specs.findItemSpec.m.categoryOf=obj("cat",{get_hash=7}) specs.findItemSpec.m.isHidable=function(c) return c==7 end
 inv.m.addItem=function(_,safe,slot,merge) assert(w.hidden and safe==false and slot==true and merge==true) have=have+w.n end
-click("Add item") eq(have,10,"material added without a free slot") eq(#sizes,0,"slot-checking call not used for materials")
+click("Add to inventory") eq(have,10,"material added without a free slot") eq(#sizes,0,"slot-checking call not used for materials")
 sdk.create_instance=mk specs.findItemSpec=nil im.createAndAddItem,inv.m.getTotalStackSize=add,total
 local id,hidden=gwork.m.get_itemID,gwork.m.get_isHidden local seen,text,button=0,imgui.text,imgui.button
 imgui.button=function(l) if l:find("^Discard##item") then seen=seen+1 end return button(l) end
@@ -358,7 +363,7 @@ for _,start in ipairs{8,-8} do yaw,pitch=0,start saved.aim_smooth=2.0 for _=1,60
 near.x=-1.5 far.x=-1.2 step() eq(off(near,1.7)<0.01,true,"stays on its target when another gets closer")
 near.dead=true step() eq(off(far,1.7)<0.01,true,"moves on after a kill") near.dead=false
 saved.aim_point=2 step() eq(off(far,1.0)<0.01,true,"body") saved.aim_point=1
-yaw,pitch=0,0 WALL={wall} step() step() eq(yaw,0,"no aim through walls") set("Only enemies in the open",false) step() eq(yaw~=0,true,"through walls when allowed") set("Only enemies in the open",true) WALL=nil
+yaw,pitch=0,0 WALL={wall} step() step() eq(yaw,0,"no aim through walls") set("Only visible",false) step() eq(yaw~=0,true,"through walls when allowed") set("Only visible",true) WALL=nil
 yaw,pitch=120,0 step() eq(yaw,120,"enemy outside the area ignored")
 yaw,pitch=0,0 step() yaw,pitch=0,0 tick() tick() tick() late() eq(off(near,1.7)<0.01 or off(far,1.7)<0.01,true,"no build-up while paused")
 near.x,near.z=-1,10 far.dead=true yaw,pitch=-175,0 step() eq(off(near,1.7)<0.01,true,"takes the short way round") near.z=-10
@@ -386,8 +391,8 @@ WALL={wall} eq(frame_(),false,"not through walls") WALL=nil
 HURT={go,mine,held} eq(frame_(),true,"own body ignored, body parts count") HURT={near.go}
 near.dead=true eq(frame_(),false,"not at the dead") near.dead=false tick()
 aiming=false eq(frame_(),false,"not while the gun is down")
-set("Fire when not aiming",true) eq(frame_(),true,"from the hip when allowed") rifle.m.get_isShootable=nil eq(frame_(),false,"never swings the knife") rifle.m.get_isShootable=function() return loaded end
-loaded=false eq(frame_(),false,"not from the hip with an empty gun") loaded=true set("Fire when not aiming",false) aiming=true
+set("Also without aiming",true) eq(frame_(),true,"from the hip when allowed") rifle.m.get_isShootable=nil eq(frame_(),false,"never swings the knife") rifle.m.get_isShootable=function() return loaded end
+loaded=false eq(frame_(),false,"not from the hip with an empty gun") loaded=true set("Also without aiming",false) aiming=true
 do local smooth=saved.aim_smooth saved.aim_smooth=0.0 local crow=enemy(-1,-10,true,"em3000_00") S["app.EnemyManager"].m["getActiveEnemy()"]=list{crow.conf} HURT={crow.go} tick()
 eq(frame_(),false,"triggerbot leaves animals alone") set("Aimbot",true) yaw,pitch=0,0 step() eq(yaw,0,"so does the aimbot") step() eq(count("outline_rect"),1,"animal shown")
 set("Show animals",false) step() eq(count("outline_rect"),0,"animal hidden") set("Show animals",true)
@@ -408,7 +413,7 @@ set("Silent aim",true) set("Triggerbot",false) HURT=nil frame_() eq(extra.Additi
 mine_=false eq(shot(),0.0,"silent: only the player's guns") mine_=true
 local parts={} local barrel=obj("barrel",{get_Valid=true,get_Name="sm70_barrel",get_Components={get_elements=function() return parts end}}) local bt=obj("bt",{get_GameObject=barrel}) bt.m.get_Root=bt barrel.m.get_Transform=bt
 parts[1]={get_type_definition=function() return {is_a=function(_,t) return t=="app.HitController" end} end}
-set("Only enemies in the open",false) HURT,WALL={barrel,near.go},{barrel} frame_() eq(shot(),0.0,"silent: barrel under the crosshair")
+set("Only visible",false) HURT,WALL={barrel,near.go},{barrel} frame_() eq(shot(),0.0,"silent: barrel under the crosshair")
 HURT={near.go,barrel} frame_() eq(shot(),-0.1,"silent: enemy in front of it") barrel.m.get_Name="em1240_00" HURT={barrel} frame_() eq(shot(),-0.1,"silent: the dead looked past") barrel.m.get_Name="sm70_barrel"
 local part=table.remove(parts) frame_() eq(shot(),-0.1,"silent: plain scenery ignored") parts[1]=part
 do local gone="sol_lua_push: 2071668662672 is not a managed object" HURT,WALL={gone,barrel},{gone,barrel} frame_() eq(shot(),0.0,"destroyed object in the ray skipped") eq(ERR,nil,"and no error")
@@ -417,7 +422,7 @@ set("Triggerbot",true) eq(frame_() or frame_(),false,"silent trigger: not at obj
 WALL=nil eq(frame_() or frame_(),true,"silent trigger: enemy off the crosshair") aiming=false eq(frame_() or frame_(),false,"silent trigger: only while aiming") eq(shot(),0.0,"silent: only while aiming") aiming=true
 local crow=enemy(0,-5,true,"em3000_00") crow.go.m.get_Name="em3000_00" S["app.EnemyManager"].m["getActiveEnemy()"]=list{near.conf,crow.conf} HURT={crow.go} WALL={crow.go} tick() tick() frame_() eq(shot(),0.0,"silent: an animal under the crosshair")
 S["app.EnemyManager"].m["getActiveEnemy()"]=list{near.conf,far.conf} WALL=nil frame_() near.dead=true eq(shot(),0.0,"silent: not at the dead") near.dead=false
-set("Silent aim",false) set("Only enemies in the open",true) set("Aimbot",false) HURT={near.go} yaw,pitch=0,0 saved.aim_smooth=smooth sdk.to_valuetype,sdk.to_ptr,sdk.to_managed_object=oldvt,toptr,toobj tick() tick() frame_() eq(ERR,nil,"no silent aim errors") end
+set("Silent aim",false) set("Only visible",true) set("Aimbot",false) HURT={near.go} yaw,pitch=0,0 saved.aim_smooth=smooth sdk.to_valuetype,sdk.to_ptr,sdk.to_managed_object=oldvt,toptr,toobj tick() tick() frame_() eq(ERR,nil,"no silent aim errors") end
 loaded=false eq(frame_(),false,"not with an empty gun") rifle.m.get_isLoadNumInfinity=true eq(frame_(),true,"unless it never runs out") loaded=true
 PAUSE=true eq(frame_(),false,"not while paused") PAUSE=false eq(frame_(),true,"fires again")
 KEYS={[0x6E]=true} frame() KEYS={} frame() eq(saved.triggerbot,false,"triggerbot hotkey") eq(frame_(),false,"stops when turned off") eq(ERR,nil,"no triggerbot errors")
@@ -432,20 +437,20 @@ do -- fire rate, The Mercenaries, extra content
 local real=os.clock local now=real() os.clock=function() return now end local function near(a,b,w) eq(math.abs(a-b)<0.001,true,w) end
 local READYSEQ,ACCEPT local g g=obj("g",{get_isPlayerEquip=true,setReadyShootBySequence=function(v) READYSEQ=v end,get_shootableTime=function() return 0.4/saved.fire_rate end})
 local other=obj("og",{get_isPlayerEquip=false}) local pg=obj("pg",{get_weaponGun=g,set_isAttackAccepted=function(v) ACCEPT=v end})
-set("Infinite time",false) local shot=function() fire("shoot",{0,pg.addr},r(0)) end
+set("Time stands still",false) local shot=function() fire("shoot",{0,pg.addr},r(0)) end
 eq(fire("get_shootableTime",{0,g.addr},r(0.4)),0.4,"fire rate normal") shot() now=now+0.5 tick() eq(READYSEQ,nil,"animation left alone")
 saved.fire_rate=4.0 near(fire("get_shootableTime",{0,g.addr},r(0.4)),0.1,"four times as fast") eq(fire("get_shootableTime",{0,other.addr},r(0.4)),0.4,"other guns unchanged")
 shot() now=now+0.05 tick() eq(READYSEQ,nil,"not before the interval is over") now=now+0.06 tick() eq(READYSEQ and ACCEPT,true,"next shot allowed") READYSEQ=nil now=now+2 tick() tick() eq(READYSEQ,nil,"only shortly after a shot") saved.fire_rate=1.0
 local fd=sdk.find_type_definition local tf={AdjustTimeSec=0.0} local clock=90.0 local M={}
 sdk.find_type_definition=function(t) if t~="app.MercenariesUtility" then return fd(t) end return {get_method=function(_,m) return {call=function() return M[m] end} end} end
-set("Infinite time",true) tick() click("Max score") eq(ERR,nil,"nothing happens outside The Mercenaries")
+set("Time stands still",true) tick() click("Max score") eq(ERR,nil,"nothing happens outside The Mercenaries")
 M.get_CacheTimeController=obj("tc",{get_Valid=true,get_remainTimeSec=function() return clock+tf.AdjustTimeSec end},tf)
 local function left() return clock+tf.AdjustTimeSec end
 tick() for _=1,20 do clock=clock-0.5 tick() end near(left(),90,"time stands still") clock=clock+30 tick() clock=clock-0.5 tick() near(left(),120,"orbs still add time")
-clock=clock-60 tick() near(left(),60,"a new time limit is accepted") set("Infinite time",false) clock=clock-1 tick() near(left(),59,"runs again when off")
+clock=clock-60 tick() near(left(),60,"a new time limit is accepted") set("Time stands still",false) clock=clock-1 tick() near(left(),59,"runs again when off")
 click("+60##merc_time") near(left(),119,"add time")
 local left_,over=1.0,false M.get_CacheComboManager=obj("cm",{get_Valid=true,get_comboCount=5},{ComboTimer=obj("t",{get_isSet=true,get_isOver=function() return over end,get_timeSec=8.0,set_timerSec=function(v) left_=v end})})
-tick() eq(left_,1.0,"combo untouched when off") set("Combo never runs out",true) tick() eq(left_,8.0,"combo timer refilled") left_=0.0 over=true tick() eq(left_,0.0,"finished combo stays finished") set("Combo never runs out",false)
+tick() eq(left_,1.0,"combo untouched when off") set("Combos never end",true) tick() eq(left_,8.0,"combo timer refilled") left_=0.0 over=true tick() eq(left_,0.0,"finished combo stays finished") set("Combos never end",false)
 local sc={totalScore=1000,currentAreaScore=100,currentAreaTimeScore=0,currentAreaEarnedMoneyScore=0} local m={setTotalScore=function(v) sc.totalScore=v end}
 for k in pairs(sc) do m["get_"..k]=function() return sc[k] end m["set_"..k]=function(v) assert(math.type(v)=="integer") sc[k]=v end end local box=obj("box",m)
 local function award(n) fire("execute",{0,box.addr},function() sc.totalScore=sc.totalScore+n sc.currentAreaScore=sc.currentAreaScore+n return 7 end) end
@@ -776,4 +781,18 @@ LEVELS=0 ERR=nil for _=1,60 do tick() end ui() eq(ERR,nil,"no upgrade levels, no
 -- While loading, the game can hand out a player that is already destroyed.
 ERR=nil PL=true GOVALID=false HEAL=nil tick() click("Heal") eq(ERR,nil,"destroyed player: no error") eq(HEAL,nil,"destroyed player: ignored")
 GOVALID=nil tick() click("Heal") eq(HEAL,100.0,"player found again after loading")
+do -- languages
+  local clock,late=os.clock,1e6 os.clock=function() late=late+1 return late end
+  local seen,button,line={},imgui.button,imgui.text_colored
+  imgui.button=function(l) seen[l]=true return button(l:match("[^#]+##nav$") or l) end
+  imgui.text_colored=function(s,c) assert(utf8.len(s),"line broken inside a character: "..s) return line(s,c) end
+  local function shown(l) tick() seen={} ui() return seen[l]==true end
+  LANGUAGE=1 eq(shown("Heal"),true,"language: English") LANGUAGE=13 eq(shown("恢复生命值##Heal"),true,"language: follows the game") eq(seen["Heal"],nil,"language: no English left")
+  local font,depth=nil,0
+  imgui.load_font,imgui.get_default_font_size=function(file) font=file return 7 end,function() return 16 end
+  imgui.push_font,imgui.pop_font=function() depth=depth+1 end,function() depth=depth-1 end
+  LANGUAGE=21 eq(shown("ﺔﺤﺼﻟﺍ ﺓﺩﺎﻌﺘﺳﺍ##Heal"),true,"Arabic: joined, and from right to left") eq(font,"re8_trainer_arabic.ttf","Arabic: its font")
+  LANGUAGE=26 eq(shown("รักษา##Heal"),true,"Thai") eq(font,"re8_trainer_thai.ttf","Thai: its font") eq(depth,0,"font taken back")
+  LANGUAGE=99 eq(shown("Heal"),true,"language: English for one without a translation") LANGUAGE=12 imgui.button,imgui.text_colored,os.clock=button,line,clock
+end
 cbs.on_script_reset() eq(ERR,nil,"no errors logged")

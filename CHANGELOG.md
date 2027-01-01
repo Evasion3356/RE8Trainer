@@ -2,6 +2,8 @@
 
 ## 1.4.1 — unreleased
 
+- The menu is in all languages of the game: French, Italian, German, Spanish (Spain and Latin America), Brazilian Portuguese, Polish, Russian, Arabic, Thai, Japanese, Korean, Simplified and Traditional Chinese. It follows the game's text language, or pick one under Status. The translations have not been checked by native speakers, so please tell me about mistakes.
+- A few options have the same names as in my other trainers now.
 - With "Unlimited items and reserve ammo" on, the ammo in reserve shows as the infinity symbol.
 - Requires the latest nightly build of REFramework, at least 01481 (v1.5.9.1+759).
 

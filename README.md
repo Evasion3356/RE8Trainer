@@ -28,13 +28,19 @@ Settings are saved in `reframework/data/re8_trainer.json`.
 | Items | Add items, edit stacks, discard items, craft without materials, add all crafting recipes |
 | World | Open the typewriter (save menu) anywhere |
 | Money and shop | Add Lei and CP, open the Duke's shop anywhere, unlock everything the Extra Content Shop sells for CP |
-| Mercenaries | Infinite time, add time, endless combo, goal without kills, score multiplier, max score. In the story: gear upgrades and supplies of the character you play as |
+| Mercenaries | Time stands still, add time, endless combo, goal without kills, score multiplier, max score. In the story: gear upgrades and supplies of the character you play as |
 | Hotkeys | Rebind or disable the hotkeys |
 | Status | Which hooks attached, and the last error |
 
 The number next to a page counts its active options.
 
 Default hotkeys, on the numpad: **1** god mode, **2** no reload, **3** unlimited items, **4** one-hit kills, **5** freeze enemies, **6** heal, **7** save position, **8** load position, **9** ESP, **0** aimbot, **.** triggerbot.
+
+## Languages
+
+English, French, Italian, German, Spanish (Spain and Latin America), Brazilian Portuguese, Polish, Russian, Arabic, Thai, Japanese, Korean, Simplified Chinese (简体中文) and Traditional Chinese (繁體中文). The menu follows the game's text language; **Status → Language** picks another. The translations have not been checked by native speakers, so corrections are welcome: see `reframework/autorun/re8_trainer/lang/`.
+
+If you chose your own font in REFramework, it must have the characters of your language. Arabic and Thai use fonts from this download, parts of [DejaVu Sans](https://dejavu-fonts.github.io) and [Noto Sans Thai](https://github.com/google/fonts/tree/main/ofl/notosansthai); their licenses are next to them.
 
 ## Play as someone else (experimental)
 
@@ -64,9 +70,9 @@ Lady Dimitrescu slashes with the mouse buttons and throws her vanity with **R**.
 - The crosshair's rave mode flashes very fast. Leave it off if you are sensitive to flashing lights.
 - Loading a position from another area can drop you out of the world.
 - God mode does not stop scripted deaths, and unlimited items does not cover key items.
-- The aimbot works while you aim a gun, unless you turn on "Also when not aiming".
+- The aimbot works while you aim a gun, unless you turn on "Without aiming".
 - With silent aim, a shot at an explosive barrel, crate or animal goes where you aim. Walls still stop shots. Together with the triggerbot, it fires as soon as you aim with a visible enemy in the area.
-- The triggerbot fires while you aim a gun, unless you turn on "Fire when not aiming". It uses real ammo, and fires explosives even at close range.
+- The triggerbot fires while you aim a gun, unless you turn on "Also without aiming". It uses real ammo, and fires explosives even at close range.
 - The aimbot and triggerbot leave crows, pigs and other animals alone, unless you turn on "Target animals".
 - One-hit kills and the damage multiplier apply to all damage enemies take, not only yours.
 - Fully upgrading a gun can unlock its infinite ammo in the CP shop, as it does in normal play.

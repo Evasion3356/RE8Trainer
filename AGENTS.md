@@ -51,7 +51,7 @@ After a game update, dump again and run the tests with `--sdk`. Method names tha
 - Arabic and Thai have their own fonts in `reframework/fonts`, as REFramework's has neither. The Arabic one is the same as in RE4Trainer; the Thai one is made by
   `tools/make_fonts.py`, with extra glyphs for the places of the marks, which `lang.visual_thai` picks. Thai has no spaces: U+200B in its texts marks where a line may end.
 - The tests use zh_tw as an empty language that notes what is looked up, so there the labels are English.
-- Nothing of this is seen in the game yet (2027-01-01): only the tests, and drawings of all pages with the real fonts. No speaker has read the texts.
+- The user tried the translated menu in the game on 2027-01-01 and said it worked; which languages and pages is not known. No speaker has read the texts.
 
 ## Verified in the game's code
 

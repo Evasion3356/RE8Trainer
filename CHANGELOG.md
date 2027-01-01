@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.1 — unreleased
+## 1.4.1 — 2027-01-01
 
 - The menu is in all languages of the game: French, Italian, German, Spanish (Spain and Latin America), Brazilian Portuguese, Polish, Russian, Arabic, Thai, Japanese, Korean, Simplified and Traditional Chinese. It follows the game's text language, or pick one under Status. The translations have not been checked by native speakers, so please tell me about mistakes.
 - A few options have the same names as in my other trainers now.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1 — unreleased
+
+- With "Unlimited items and reserve ammo" on, the ammo in reserve shows as the infinity symbol.
+- Requires the latest nightly build of REFramework, at least 01481 (v1.5.9.1+759).
+
 ## 1.4.0 — 2027-01-01
 
 - The pages are now the same as in my other Resident Evil trainers: saving and loading a position is on the new Teleport page, and the typewriter on the new World page.

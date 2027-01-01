@@ -94,7 +94,10 @@ fire("expendBullet",{0,gun.addr},exp) eq(W.inc,6,"mag consumed off"); set("No re
 eq(fire("expendBullet",{0,gun.addr},exp),1,"ret kept") eq(W.inc,6,"mag refunded"); eq(fire("get_isLoadNumInfinity",{0,gun.addr},r(0)),1,"inf flag")
 local R1,R2="reduceItem(app.ItemCore.InstanceWork, System.Int32, System.Boolean)","reduceItem(System.UInt32, System.Int32, System.Boolean, System.Boolean)"
 local n=function(a) return a[4] end
+local hud=function(m) local a={0,0,7,10,40} fire(m,a,function() end) return a[3]..","..a[4]..","..a[5] end
+eq(hud("updateInfo"),"7,10,40","counter: reserve as it is")
 eq(fire(R1,{0,inv.addr,work.addr,3},n),3,"reduce off"); set("Unlimited items and reserve ammo",true)
+eq(hud("updateInfo"),"7,10,4294967295","counter: infinite reserve") eq(hud("updateSubInfo"),"7,10,4294967295","counter: also of the second ammo")
 eq(fire(R1,{0,inv.addr,work.addr,3},n),0,"reduce->0"); eq(fire(R1,{0,inv.addr,key.addr,1},n),1,"key item consumed")
 eq(fire(R2,{0,inv.addr,55,2},n),0,"reduce by id->0"); FOUND=list{} eq(fire(R2,{0,inv.addr,55,2},n),2,"unknown id untouched")
 SHOP=true eq(fire(R1,{0,inv.addr,work.addr,3},n),3,"shop untouched") SHOP=false

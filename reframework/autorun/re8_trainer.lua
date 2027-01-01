@@ -1265,6 +1265,13 @@ hook("app.Inventory", "reduceItem(System.UInt32, System.Int32, System.Boolean, S
     args[4] = sdk.to_ptr(0)
 end, function(ret) return ret end)
 
+-- The ammo counter then shows the infinity symbol for the reserve: the game draws it for -1.
+for _, method in ipairs({ "updateInfo", "updateSubInfo" }) do -- stackCount, maxStackCount, allStackCount
+    hook("app.GUIRemainAmmo", method, function(args)
+        if cfg.infinite_items then args[5] = sdk.to_ptr(0xFFFFFFFF) end -- -1 as an Int32
+    end, function(ret) return ret end)
+end
+
 ---------------------------------------------------------------- game thread
 local function unfreeze_all()
     for go in pairs(frozen) do try_call(go, "set_TimeScale", 1.0) end

@@ -3612,9 +3612,6 @@ local function page_player()
         ui.toggle("Ignore hits", "no_hit_reaction", "Attacks do not register at all. May break scripted grabs.")
         ui.main_button("Heal", heal)
     end)
-    ui.card("Position", function()
-        ui.buttons({ { "Save position", save_position }, { "Load position", load_position } })
-    end)
     ui.card("Speed", function()
         ui.multiplier("Move speed", "move_speed", 0.5, 4.0)
         ui.multiplier("Game speed", "game_speed", 0.1, 3.0)
@@ -3899,11 +3896,25 @@ local function page_items()
     end)
 end
 
-local function page_shop()
-    ui.card("Open anywhere", function()
-        ui.buttons({ { "Open typewriter (save)", open_typewriter }, { "Open the Duke's shop", open_shop } })
-        if open_menu and open_menu.close then ui.buttons({ { "Close the Duke's shop", close_shop } }) end
+-- In ui, because a function can have only 200 locals.
+function ui.page_teleport()
+    ui.card("Your position", function()
+        ui.buttons({ { "Save position", save_position }, { "Load position", load_position } })
+        ui.note("Loading a position from another area can drop you out of the world.")
+    end)
+end
+
+function ui.page_world()
+    ui.card("Save the game", function()
+        ui.main_button("Open typewriter (save)", open_typewriter)
         ui.note("Save only in calm moments, not in boss fights or scripted scenes.")
+    end)
+end
+
+local function page_shop()
+    ui.card("Open the shop", function()
+        ui.main_button("Open the Duke's shop", open_shop)
+        if open_menu and open_menu.close then ui.buttons({ { "Close the Duke's shop", close_shop } }) end
     end)
     ui.card("Money", function()
         ui.amounts("Lei", tostring(view.money or "-"), "lei", { 1000, 10000, 100000 }, function(n)
@@ -4004,9 +4015,11 @@ local PAGES = {
             "crosshair", "crosshair_look", "crosshair_fixed", "crosshair_color",
             "crosshair_rave" } },
     { "Abilities", abilities.page, abilities.keys },
-    { "ESP and aimbot", page_targeting, { "esp", "aimbot", "triggerbot" } },
     { "Weapons", page_weapons, {} },
+    { "ESP and aimbot", page_targeting, { "esp", "aimbot", "triggerbot" } },
+    { "Teleport", ui.page_teleport, {} },
     { "Items", page_items, { "free_craft" } },
+    { "World", ui.page_world, {} },
     { "Money and shop", page_shop, {} },
     { "Mercenaries", page_mercenaries, { "merc_time", "merc_combo", "merc_goal", "merc_score" } },
     { "Hotkeys", page_hotkeys, {} },

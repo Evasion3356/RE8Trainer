@@ -18,13 +18,15 @@ Settings are saved in `reframework/data/re8_trainer.json`.
 
 | Page | Options |
 |---|---|
-| Player | God mode, ignore hits, heal, save/load position, move speed, game speed, the Duke's permanent boosts and extra inventory space, play the story as another character |
+| Player | God mode, ignore hits, heal, move speed, game speed, the Duke's permanent boosts and extra inventory space, play the story as another character |
 | Combat | No reload, unlimited items and reserve ammo, no recoil, no spread, one-hit kills, damage multiplier, fire rate, freeze enemies, choice of crosshair with its look, size and color, or a custom one |
 | Abilities | The Mercenaries' abilities in the story, such as Blade Master, Magic Magazine or Gruesome Gourmet |
-| ESP and aimbot | Boxes, names, distance, health and lines for enemies, colored by whether they are in the open. Aimbot with aim point, area, smoothing and a line-of-sight check, and silent aim that turns your shots but not your view. Triggerbot that fires when an enemy is under the crosshair |
 | Weapons | Add weapons, change upgrades, add or remove attachments |
+| ESP and aimbot | Boxes, names, distance, health and lines for enemies, colored by whether they are in the open. Aimbot with aim point, area, smoothing and a line-of-sight check, and silent aim that turns your shots but not your view. Triggerbot that fires when an enemy is under the crosshair |
+| Teleport | Save and load a position |
 | Items | Add items, edit stacks, discard items, craft without materials, add all crafting recipes |
-| Money and shop | Add Lei and CP, open the save menu and the Duke's shop anywhere, unlock everything the Extra Content Shop sells for CP |
+| World | Open the typewriter (save menu) anywhere |
+| Money and shop | Add Lei and CP, open the Duke's shop anywhere, unlock everything the Extra Content Shop sells for CP |
 | Mercenaries | Infinite time, add time, endless combo, goal without kills, score multiplier, max score. In the story: gear upgrades and supplies of the character you play as |
 | Hotkeys | Rebind or disable the hotkeys |
 | Status | Which hooks attached, and the last error |

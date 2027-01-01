@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0 — 2027-01-01
+
+- The pages are now the same as in my other Resident Evil trainers: saving and loading a position is on the new Teleport page, and the typewriter on the new World page.
+
 ## 1.3.1 — 2026-12-31
 
 - Fixed the error "is not a managed object", which could turn off the aimbot, triggerbot and ESP. It most likely came from an object being destroyed while in the line of fire.

@@ -69,7 +69,7 @@ imgui=setmetatable({ImGuiStyleVar={Alpha=0,FramePadding=11},get_window_draw_list
 dofile(SCRIPT)
 local T=0; os.clock=function() T=T+1 return T end
 tick=function() cbs.on_pre_application_entry() end; frame=function() cbs.on_frame() end
-PAGES={"Player","Combat","Abilities","ESP and aimbot","Weapons","Items","Money and shop","Mercenaries","Hotkeys","Status"}
+PAGES={"Player","Combat","Abilities","Weapons","ESP and aimbot","Teleport","Items","World","Money and shop","Mercenaries","Hotkeys","Status"}
 ui=function() cbs.on_draw_ui() for _,p in ipairs(PAGES) do NAV=p.."##nav" frame() end NAV=nil end
 local function set(l,v) CHECK={[l]=v} ui() CHECK={} end
 local function click(l) CLICK={[l]=true} ui() CLICK={} tick() end
